@@ -10,6 +10,7 @@
 助手自己有新版本也会提醒，一键更新（国内打不开 GitHub 时可以直接从房主那里更新）。
 
 网上版的指南（带截图）：https://github.com/Haitang47/CalradiaLink
+进去以后怎么玩（家族、交易、打仗、服务器设置）：https://github.com/Haitang47/CalradiaLink/blob/main/docs/gameplay.md
 
 真正「在游戏里一起玩」靠联机模组。推荐 Bannerlord Coop（v0.1.9 起正式支持游戏 v1.5.7，
 最多 8 人共享一个沙盒世界），助手已经接好了它，见第七节。
