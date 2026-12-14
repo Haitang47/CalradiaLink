@@ -32,6 +32,11 @@ namespace CalradiaLink
             if (args.Length > 1 && args[0] == "--write-icon") { Theme.WriteIco(args[1]); Console.WriteLine("图标：" + args[1]); return 0; }
             startPrint = RealLauncherFingerprint();
             string root = args[0];
+            // 存档备份一律指向测试目录，绝不碰真实的存档和备份
+            SaveBackup.SavesDirOverride = Path.Combine(root, "saves");
+            SaveBackup.BackupRootOverride = Path.Combine(root, "savebackups");
+            string realBackupRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mount and Blade II Bannerlord", "CalradiaLink_SaveBackups");
+            realBackupExisted = Directory.Exists(realBackupRoot);
             string realGame = args[1];
             Log.Line += s => Console.WriteLine("    " + s);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -241,6 +246,7 @@ namespace CalradiaLink
                 CoopSteps(root, real, officials);
                 CoopChannelSteps(root);
                 UpdaterSteps(root);
+                CheckupAndBackupSteps(root, realGame);
 
                 // -----------------------------------------------------------
                 Console.WriteLine("== 5. 成员提交新模组给房主");
@@ -634,7 +640,15 @@ namespace CalradiaLink
                     {
                         Check(f.BannerText.Contains("发现新装的模组"), "房主装了新模组（整合包里没有的）：顶上提醒「加进整合包并发布」");
                         f.CoopProbePaused = true;
+                        string saves = SaveBackup.SavesDirOverride;
+                        Directory.CreateDirectory(saves);
+                        File.WriteAllText(Path.Combine(saves, "save004.sav"), new string('s', 300000));
+                        File.WriteAllText(Path.Combine(saves, "save004.json"), "{\"players\":[]}");
+                        File.SetLastWriteTimeUtc(Path.Combine(saves, "save004.sav"), DateTime.UtcNow.AddMinutes(-30));
                         f.ApplyCoopLocal(new CoopServerState { Save = "save004", Visibility = "public", Password = "123", Ready = true });
+                        for (int k = 0; k < 50 && new SaveBackup().List().Count == 0; k++) { System.Threading.Thread.Sleep(100); Application.DoEvents(); }
+                        var startPts = new SaveBackup().List();
+                        Check(startPts.Count == 1 && startPts[0].Reason == "start" && startPts[0].HasJson, "房主开了 Coop 服务器：自动备份了开服前的存档（连同角色归属 .json）");
                         Check(f.CoopCardText.Contains("你的 Coop 服务器开好了") && f.CoopCardText.Contains("save004"), "房主开了 Coop 服务器：联机页显示「开好了」和存档名");
                     }
                     else
@@ -669,6 +683,15 @@ namespace CalradiaLink
                         Check(f.CoopCardText.Contains("房主的 Coop 服务器开好了") && f.CoopCardText.Contains("Direct") && f.CoopCardText.Contains(EasyTier.HostIp),
                             "房主开了服务器：成员联机页显示怎么进（Direct 填 " + EasyTier.HostIp + "）");
                     }
+                    Check(FindCtl<Button>(f, x => x.Text == "联机体检" && x.Visible) != null, (asHost ? "房主" : "成员") + "的「Coop 房间」卡片里有「联机体检」");
+                    Check((FindCtl<Button>(f, x => x.Text == "存档备份" && x.Visible) != null) == asHost, asHost ? "房主有「存档备份」按钮" : "成员没有「存档备份」按钮");
+                    {
+                        // 在真实窗口里把体检跑一遍（测试环境：没开组网，所以会有红叉，但不能出错）
+                        var task = System.Threading.Tasks.Task.Run(() => f.RunCheckup());
+                        for (int k = 0; k < 300 && !task.IsCompleted; k++) { System.Threading.Thread.Sleep(30); Application.DoEvents(); }
+                        Check(task.IsCompleted && !task.IsFaulted && task.Result.Count >= 3,
+                            "在窗口里跑联机体检不出错：" + (task.IsFaulted ? task.Exception.InnerException.Message : Checkup.Summary(task.Result)));
+                    }
                     for (int t = 0; t < tabs.TabCount; t++)
                     {
                         if (!asHost && t > 1) continue;
@@ -690,6 +713,17 @@ namespace CalradiaLink
                             "房主的助手比你新：提示「从房主那里更新」，顶上按钮变成「更新到 v9.9.9」");
                         tabs.SelectedIndex = 0;
                         Shot(f, Path.Combine(root, "ui-member-update.png"));
+
+                        var ci = DemoMemberCheckup();
+                        using (var cf = new CheckupForm("成员 上海老王", () => Checkup.Evaluate(ci)) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ShowInTaskbar = false })
+                        {
+                            bool done = false;
+                            cf.Finished += () => done = true;
+                            cf.Show();
+                            for (int k = 0; k < 200 && !done; k++) { System.Threading.Thread.Sleep(20); Application.DoEvents(); }
+                            Check(done && cf.SummaryText.StartsWith("发现 2 个问题"), "体检窗口：" + cf.SummaryText);
+                            Shot(cf, Path.Combine(root, "ui-checkup.png"));
+                        }
                     }
                     if (asHost)
                     {
@@ -713,12 +747,32 @@ namespace CalradiaLink
                         var gf = Application.OpenForms.Cast<Form>().FirstOrDefault(x => x.Text == "Coop 界面中英对照");
                         Check(gf != null && FindCtl<TextBox>(gf, x => x.Text.Contains("Host Co-op Sandbox") && x.Text.Contains("开房")) != null, "「Coop 中英对照」能打开，里面有开房、加入、报错的对照");
                         if (gf != null) { Shot(gf, Path.Combine(root, "ui-coop-glossary.png")); gf.Close(); }
+
+                        // 存档备份窗口：再造两份「游戏里存档」的备份
+                        var bk = new SaveBackup();
+                        foreach (var (name, ago) in new[] { ("saveauto2", 20), ("saveauto3", 10) })
+                        {
+                            string sp = Path.Combine(SaveBackup.SavesDirOverride, name + ".sav");
+                            File.WriteAllText(sp, new string('a', 280000 + ago));
+                            File.WriteAllText(Path.ChangeExtension(sp, ".json"), "{}");
+                            File.SetLastWriteTimeUtc(sp, DateTime.UtcNow.AddMinutes(-ago));
+                            bk.Backup(name, "game");
+                        }
+                        tabs.SelectedIndex = 0;
+                        for (int k = 0; k < 5; k++) Application.DoEvents();
+                        FindCtl<Button>(f, x => x.Text == "存档备份" && x.Visible)?.PerformClick();
+                        for (int k = 0; k < 5; k++) Application.DoEvents();
+                        var bf = Application.OpenForms.OfType<SaveBackupForm>().FirstOrDefault();
+                        Check(bf != null && bf.Count == 3, "「存档备份」窗口列出了 3 份备份");
+                        if (bf != null) { Shot(bf, Path.Combine(root, "ui-backups.png")); bf.Close(); }
                     }
                     f.Close();
                 }
             }
             LauncherData.PathOverride = null;
             Check(RealLauncherFingerprint() == realPrint, "测试全程没碰你真实的官方启动器设置（和它的备份文件）");
+            Check(realBackupExisted || !Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mount and Blade II Bannerlord", "CalradiaLink_SaveBackups")),
+                "测试全程没往你真实的文档里写存档备份");
 
             Console.WriteLine(failures == 0 ? "\n全部通过" : $"\n有 {failures} 项失败");
             return failures == 0 ? 0 : 1;
@@ -759,6 +813,143 @@ namespace CalradiaLink
             Check(same.IsEmpty, "同一版没有改动");
             var order = new Modpack { Revision = 2, LoadOrder = { "Native", "Old", "Harmony" }, Mods = a.Mods };
             Check(PackDiff.Compare(a, order).Describe() == "调整了加载顺序", "只改顺序时说「调整了加载顺序」");
+        }
+
+        static bool realBackupExisted;
+
+        /// <summary>界面截图用的成员体检：大部分正常，走中继、模式和端口有问题。</summary>
+        static CheckupInput DemoMemberCheckup() => new CheckupInput
+        {
+            IsHost = false, Mode = Settings.ModeEasyTier, GameVersion = "v1.5.7", CoopCopies = 1, CoopVersion = "v0.1.9", PackHasCoop = true, PackCoopVersion = "v0.1.9",
+            PlaySingle = true, Connected = true, EtInstalled = true, EtRunning = true, IsAdmin = true, MyIp = "10.126.126.37",
+            Routes = new Dictionary<string, (bool, int)> { [EasyTier.HostIp] = (false, 186) },
+            HelperLatencyMs = 191, DirectAddress = EasyTier.HostIp, CoopPortTested = true, CoopPortMs = -1, CoopPortError = "没有回应（被防火墙挡了，或者网络不通）",
+            Host = new HostInfo { Nick = "房主小明", GameVersion = "v1.5.7", AppVersion = AppInfo.Version, CoopOpen = true, CoopReady = true, CoopSave = "save004" },
+            Plan = new SyncPlan(),
+        };
+
+        /// <summary>联机体检（规则、UDP 探测、防火墙读取）和存档备份（备份、去重、保留 10 份、恢复、打包）。</summary>
+        static void CheckupAndBackupSteps(string root, string realGame)
+        {
+            Console.WriteLine("== 4f. 联机体检");
+            // Coop 端口探测：假的 LiteNetLib 服务器（收到连接请求就回「协议不对」）
+            using (var fake = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
+            {
+                int port = ((System.Net.IPEndPoint)fake.Client.LocalEndPoint).Port;
+                var th = new System.Threading.Thread(() =>
+                {
+                    try
+                    {
+                        var ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
+                        var d = fake.Receive(ref ep);
+                        if (d.Length > 0 && d[0] == 5) fake.Send(new byte[] { 15 }, 1, ep);
+                    }
+                    catch { }
+                }) { IsBackground = true };
+                th.Start();
+                int ms = CoopPortProbe.Probe("127.0.0.1", port, 2000, out var err);
+                Check(ms >= 0, $"Coop 端口探测：服务器回了「协议不对」就算通（{ms} ms）");
+            }
+            using (var silent = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
+            {
+                int port = ((System.Net.IPEndPoint)silent.Client.LocalEndPoint).Port;
+                var sw = Stopwatch.StartNew();
+                int ms = CoopPortProbe.Probe("127.0.0.1", port, 1500, out var err);
+                Check(ms < 0 && err.Contains("没有回应"), $"端口开着但不回应：判断为被挡（{err}，{sw.ElapsedMilliseconds} ms）");
+            }
+            {
+                int closedPort;
+                using (var tmp = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0))) closedPort = ((System.Net.IPEndPoint)tmp.Client.LocalEndPoint).Port;
+                var sw = Stopwatch.StartNew();
+                int ms = CoopPortProbe.Probe("127.0.0.1", closedPort, 3000, out var err);
+                Check(ms < 0 && err.Contains("没有程序在听") && sw.ElapsedMilliseconds < 1500, $"端口没开：马上知道（{err}，{sw.ElapsedMilliseconds} ms）");
+            }
+            // 用 Coop 自带的 LiteNetLib（只读加载）起一个真的服务器试试
+            string lnl = Path.Combine(realGame ?? "", "Modules", "Coop", "bin", "Win64_Shipping_Client", "LiteNetLib.dll");
+            if (File.Exists(lnl))
+            {
+                try
+                {
+                    var asm = System.Reflection.Assembly.LoadFrom(lnl);
+                    var listener = Activator.CreateInstance(asm.GetType("LiteNetLib.EventBasedNetListener"));
+                    var mt = asm.GetType("LiteNetLib.NetManager");
+                    var ctor = mt.GetConstructors().First();
+                    var cargs = new object[ctor.GetParameters().Length];
+                    cargs[0] = listener;
+                    var mgr = ctor.Invoke(cargs);
+                    int port = 0;
+                    using (var tmp = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0))) port = ((System.Net.IPEndPoint)tmp.Client.LocalEndPoint).Port;
+                    bool started = (bool)mt.GetMethod("Start", new[] { typeof(int) }).Invoke(mgr, new object[] { port });
+                    int ms = CoopPortProbe.Probe("127.0.0.1", port, 3000, out var err);
+                    mt.GetMethod("Stop", Type.EmptyTypes).Invoke(mgr, null);
+                    Check(started && ms >= 0, $"用 Coop 自带的 LiteNetLib {asm.GetName().Version} 起服务器：探测能连上（{ms} ms）" + (ms < 0 ? "：" + err : ""));
+                }
+                catch (Exception ex) { Check(false, "LiteNetLib 探测出错：" + ex.Message); }
+            }
+            else Console.WriteLine("    （没找到 Coop 的 LiteNetLib.dll，跳过真服务器探测）");
+
+            var fw = FirewallRules.Inspect(Path.Combine(root, "不存在的程序.exe"));
+            Check(fw != null && fw.Value.blocks.Count == 0 && !fw.Value.allowed, "能读 Windows 防火墙规则（不需要管理员），不存在的程序没有规则");
+
+            // 体检规则
+            var good = DemoMemberCheckup();
+            good.PlaySingle = false; good.CoopPortMs = 35; good.CoopPortError = null; good.Routes[EasyTier.HostIp] = (true, 72);
+            var gr = Checkup.Evaluate(good);
+            Check(gr.All(x => x.Level != CheckLevel.Fail && x.Level != CheckLevel.Warn) && Checkup.Summary(gr) == "一切正常", "体检：一切正常时没有红叉 → " + Checkup.Summary(gr));
+            var bad = DemoMemberCheckup();
+            bad.CoopVersion = "v0.1.8";
+            var br = Checkup.Evaluate(bad);
+            var fails = br.Where(x => x.Level == CheckLevel.Fail).Select(x => x.Title).ToList();
+            Check(fails.Contains("Coop") && fails.Contains("模组模式") && fails.Contains("Coop 端口") && br.Any(x => x.Title == "到房主的线路" && x.Detail.StartsWith("走中继")),
+                "体检：认出 Coop 版本不同、还在单机模式、端口不通、走中继 → " + string.Join("、", fails));
+            var hostIn = new CheckupInput { IsHost = true, Mode = Settings.ModeEasyTier, GameVersion = "v1.5.7", CoopCopies = 1, CoopVersion = "v0.1.9", Connected = true,
+                EtInstalled = true, EtRunning = true, IsAdmin = true, MyIp = EasyTier.HostIp, FirewallBlocks = new List<string> { "bannerlord.exe" },
+                LocalServer = new CoopServerState { Save = "save004", Ready = true }, CoopPortTested = true, CoopPortMs = 1,
+                Members = new List<MemberInfo> { new MemberInfo { Nick = "上海老王", Ip = "10.126.126.37" } }, Routes = new Dictionary<string, (bool, int)> { ["10.126.126.37"] = (false, 260) } };
+            var hr = Checkup.Evaluate(hostIn);
+            Check(hr.Any(x => x.Title == "防火墙" && x.Level == CheckLevel.Fail) && hr.Any(x => x.Title == "到 上海老王" && x.Level == CheckLevel.Warn),
+                "体检（房主）：认出防火墙阻止规则、哪个成员线路差");
+            var noGame = Checkup.Evaluate(new CheckupInput());
+            Check(noGame.Count == 1 && noGame[0].Level == CheckLevel.Fail, "体检：没找到游戏时只报这一条");
+
+            Console.WriteLine("== 4g. 存档自动备份");
+            string saves = Path.Combine(root, "bk-saves"), bkRoot = Path.Combine(root, "bk-root");
+            Directory.CreateDirectory(saves);
+            var sb = new SaveBackup(saves, bkRoot);
+            string sav = Path.Combine(saves, "save004.sav");
+            File.WriteAllText(sav, "v1");
+            File.WriteAllText(Path.Combine(saves, "save004.json"), "{\"players\":1}");
+            File.SetLastWriteTimeUtc(sav, DateTime.UtcNow.AddMinutes(-60));
+            var p1 = sb.Backup("save004", "start");
+            Check(p1 != null && File.Exists(p1.SavPath) && File.Exists(p1.JsonPath), "开服时备份：.sav 和 .json 一起备份");
+            Check(sb.Backup("save004", "game") == null, "存档没变就不重复备份");
+            var since = DateTime.UtcNow.AddMinutes(-5);
+            File.WriteAllText(Path.Combine(saves, "saveauto1.sav"), "auto");
+            File.SetLastWriteTimeUtc(Path.Combine(saves, "saveauto1.sav"), DateTime.UtcNow.AddMinutes(-1));
+            File.WriteAllText(Path.Combine(saves, "saveauto2.sav"), "writing");   // 刚写，还没写完
+            File.WriteAllText(Path.Combine(saves, "old.sav"), "old");
+            File.SetLastWriteTimeUtc(Path.Combine(saves, "old.sav"), DateTime.UtcNow.AddDays(-3));
+            var changed = sb.BackupChangedSince(since, "game");
+            Check(changed.Count == 1 && changed[0].Save == "saveauto1", "开服后改过的存档（Coop 自动存档）会备份；刚在写的等下次；开服前的旧存档不动");
+            for (int n = 0; n < 12; n++)
+            {
+                File.WriteAllText(sav, "v" + (n + 2));
+                File.SetLastWriteTimeUtc(sav, DateTime.UtcNow.AddMinutes(-50 + n));
+                sb.Backup("save004", "game");
+                System.Threading.Thread.Sleep(30);   // 备份时间要分得出先后
+            }
+            var list = sb.List("save004");
+            Check(list.Count == SaveBackup.Keep && File.ReadAllText(list[0].SavPath) == "v13", $"每个存档只留最近 {SaveBackup.Keep} 份，最新的在最前面");
+            string restored = sb.Restore(list[3]);
+            Check(restored.StartsWith("save004_r") && File.ReadAllText(Path.Combine(saves, restored + ".sav")) == "v10" && File.Exists(Path.Combine(saves, restored + ".json"))
+                  && File.ReadAllText(sav) == "v13", $"恢复成新存档 {restored}，原来的 save004 不动");
+            string zip = Path.Combine(root, "export.zip");
+            SaveBackup.Export(list[0], zip);
+            using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+                Check(z.Entries.Select(e => e.FullName).OrderBy(x => x).SequenceEqual(new[] { "save004.json", "save004.sav" }), "打包发给朋友：zip 里是 save004.sav 和 save004.json");
+            var manual = sb.BackupCoopSaves("manual");
+            Check(manual.Count == 1 && manual[0].Save == restored && sb.BackupCoopSaves("manual").Count == 0,
+                "手动备份：只备份 Coop 存档（有 .json 的；这里是刚恢复出来的那个），已经是最新的就不重复");
         }
 
         /// <summary>助手自己的更新：查 GitHub、下载并校验、替换正在运行的 exe、组网线路解析。</summary>

@@ -54,6 +54,8 @@ namespace CalradiaLink
         public bool AutoCheckUpdate { get; set; } = true;
         /// <summary>点过「跳过这个版本」的版本号。</summary>
         public string SkipVersion { get; set; } = "";
+        /// <summary>房主开 Coop 服务器时自动备份存档。</summary>
+        public bool AutoBackupSaves { get; set; } = true;
 
         // 2026-12 实测：public.easytier.cn / .top 已经解析不到了；这两个社区节点能连（一个在国内，一个在美国）
         public const string DefaultRelays = "tcp://dreamlife.indevs.in:11010 tcp://easytier-us.slarker.me:11010";

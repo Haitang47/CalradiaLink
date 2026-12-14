@@ -56,6 +56,11 @@ namespace CalradiaLink
         Dictionary<string, (bool direct, int lat)> etRoutes = new Dictionary<string, (bool, int)>();
         int routeBusy;
         DateTime lastRouteCheck;
+        SaveBackup saveBackup;
+        SaveBackup Backups => saveBackup ?? (saveBackup = new SaveBackup());
+        DateTime coopSessionStartUtc;           // 房主：这次 Coop 服务器什么时候开的（之后改过的存档都要备份）
+        DateTime lastSaveScan;
+        int backupBusy;
 
         // ---------- 控件 ----------
         static readonly Font UiFont = Theme.Body;
@@ -80,7 +85,7 @@ namespace CalradiaLink
         NavBar nav;
         Banner banner;
         NotifyIcon tray;
-        Button btnUpdate;
+        Button btnUpdate, btnBackups;
         readonly List<Control> busyDisabled = new List<Control>();
 
         public MainForm(string[] args, string gameDirOverride)
@@ -241,7 +246,9 @@ namespace CalradiaLink
             lblGameAddr = new Label { AutoSize = true, Margin = new Padding(0, 0, 0, 6), UseMnemonic = false };
             btnCopyCoopAddr = Btn("复制直连地址", CopyCoopAddress);
             btnCopyCoopPwd = Btn("复制 Coop 密码", CopyCoopPassword);
-            var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, BusyBtn("启动骑砍2", () => { tabs.SelectedIndex = 2; Launch(); }, false), Btn("Coop 中英对照", ShowCoopGlossary));
+            btnBackups = Btn("存档备份", ShowBackups);
+            var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, BusyBtn("启动骑砍2", () => { tabs.SelectedIndex = 2; Launch(); }, false),
+                Btn("联机体检", ShowCheckup, ButtonKind.Primary), btnBackups, Btn("Coop 中英对照", ShowCoopGlossary));
             Theme.CollapseWhenEmpty(lblCoopDetail);
             var coopCard = new Card("Coop 房间", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
 
@@ -1082,7 +1089,7 @@ namespace CalradiaLink
                 try { st = CoopServerProbe.Find(g); }
                 catch { }
                 finally { Interlocked.Exchange(ref coopProbeBusy, 0); }
-                UI(() => ApplyCoopLocal(st));
+                UI(() => { ApplyCoopLocal(st); MaybeScanSaves(); });
             });
         }
 
@@ -1096,6 +1103,8 @@ namespace CalradiaLink
             if (st != null && st.Ready && (old == null || !old.Ready))
                 Log.Info($"你的 Coop 服务器开好了（存档 {st.Save}，UDP {CoopSupport.DirectPort}）" + (connected ? "，房间里的成员会收到提醒" : ""));
             else if (st == null && old != null) Log.Info("你的 Coop 服务器关了");
+            if (old == null && st != null) OnCoopServerStarted(st);
+            else if (old != null && st == null) OnCoopServerStopped();
             ShowCoopCard();
         }
 
@@ -1213,6 +1222,7 @@ namespace CalradiaLink
             btnCopyCoopAddr.Visible = addr != null;
             btnCopyCoopAddr.Text = addr != null ? "复制直连地址 " + addr : "复制直连地址";
             btnCopyCoopPwd.Visible = !string.IsNullOrEmpty(pwd);
+            btnBackups.Visible = host;
             coopPasswordShown = pwd;
         }
 
@@ -1557,6 +1567,160 @@ namespace CalradiaLink
             return (r.direct ? "直连" : "走中继") + (r.lat >= 0 ? $" · {r.lat} ms" : "");
         }
 
+
+        // =====================================================================
+        // Coop 存档自动备份（房主）
+        // =====================================================================
+        void OnCoopServerStarted(CoopServerState st)
+        {
+            coopSessionStartUtc = DateTime.UtcNow.AddSeconds(-5);
+            try { using (var p = Process.GetProcessById(st.Pid)) coopSessionStartUtc = p.StartTime.ToUniversalTime(); } catch { }
+            lastSaveScan = DateTime.UtcNow;
+            if (!S.AutoBackupSaves || string.IsNullOrEmpty(st.Save)) return;
+            string save = st.Save;
+            // 助手是在服务器开了一阵之后才打开的：这时的存档已经不是「玩之前的样子」了
+            bool fresh = (DateTime.UtcNow - coopSessionStartUtc).TotalMinutes < 3;
+            RunBackup(b => { var p = b.Backup(save, fresh ? "start" : "game"); return p == null ? 0 : 1; }, $"已备份存档 {save}");
+        }
+
+        void OnCoopServerStopped()
+        {
+            if (!S.AutoBackupSaves || coopSessionStartUtc == default(DateTime)) return;
+            var since = coopSessionStartUtc;
+            Task.Delay(6000).ContinueWith(_ => RunBackup(b => b.BackupChangedSince(since, "stop", 3).Count, "关服后备份了 {0} 个存档"));
+        }
+
+        /// <summary>服务器开着时，每 30 秒看看有没有新存档（游戏里存档、Coop 自动存档）。</summary>
+        void MaybeScanSaves()
+        {
+            if (coopLocal == null || !S.AutoBackupSaves || coopSessionStartUtc == default(DateTime)) return;
+            if ((DateTime.UtcNow - lastSaveScan).TotalSeconds < 30) return;
+            lastSaveScan = DateTime.UtcNow;
+            var since = coopSessionStartUtc;
+            RunBackup(b => b.BackupChangedSince(since, "game").Count, "备份了 {0} 个新存档");
+        }
+
+        void RunBackup(Func<SaveBackup, int> work, string doneText)
+        {
+            if (Interlocked.Exchange(ref backupBusy, 1) == 1) return;
+            var b = Backups;
+            Task.Run(() =>
+            {
+                try
+                {
+                    int n = work(b);
+                    if (n > 0) SetStatus(string.Format(doneText, n));
+                }
+                catch (Exception ex) { Log.Warn("存档备份失败：" + ex.Message); }
+                finally { Interlocked.Exchange(ref backupBusy, 0); }
+            });
+        }
+
+        SaveBackupForm backupForm;
+        void ShowBackups()
+        {
+            if (backupForm != null && !backupForm.IsDisposed) { backupForm.Activate(); return; }
+            backupForm = new SaveBackupForm(Backups, S, () => coopLocal != null);
+            backupForm.Show(this);
+        }
+
+        // =====================================================================
+        // 联机体检
+        // =====================================================================
+        CheckupForm checkupForm;
+        void ShowCheckup()
+        {
+            if (checkupForm != null && !checkupForm.IsDisposed) { checkupForm.Activate(); return; }
+            checkupForm = new CheckupForm(rbHost.Checked ? "房主" : "成员 " + txtNick.Text.Trim(), RunCheckup);
+            checkupForm.Show(this);
+        }
+
+        /// <summary>在后台线程跑：先到界面线程抄一份现在的状态，再做要联网的检查。</summary>
+        internal List<CheckItem> RunCheckup()
+        {
+            CheckupInput i = null;
+            SyncClient c = null;
+            SyncServer srv = null;
+            string bannerlordExe = null;
+            Invoke((Action)(() =>
+            {
+                var copies = game == null ? new List<ModuleInfo>() : CoopSupport.Copies(idx);
+                var p = rbHost.Checked ? pack : (remotePack ?? pack);
+                i = new CheckupInput
+                {
+                    IsHost = rbHost.Checked, Mode = Mode, GameVersion = game?.Version, CoopCopies = copies.Count,
+                    CoopVersion = copies.FirstOrDefault()?.Version,
+                    PackHasCoop = p != null && CoopSupport.InOrder(p.LoadOrder), PackCoopVersion = p?.FindMod(CoopSupport.ModuleId)?.Version,
+                    PlaySingle = game != null && OnlineIsCoop && PlaySingle, Connected = connected,
+                    EtInstalled = et.Installed, EtRunning = et.Running, MyIp = et.MyIp, IsAdmin = Elevation.IsAdmin(),
+                    Host = lastHost, DirectAddress = CoopDirectAddress(), Plan = lastPlan, LocalServer = coopLocal,
+                    AutoBackup = S.AutoBackupSaves,
+                };
+                c = client; srv = server;
+                if (game != null) bannerlordExe = Path.Combine(game.BinDir, "Bannerlord.exe");
+            }));
+
+            if (i.Mode == Settings.ModeEasyTier && i.EtRunning)
+                try { i.Routes = ParseRoutes(et.PeersText()); } catch { }
+            if (i.IsHost)
+            {
+                try { i.Members = srv?.Members(); } catch { }
+                if (bannerlordExe != null && File.Exists(bannerlordExe))
+                {
+                    var fw = FirewallRules.Inspect(bannerlordExe);
+                    if (fw != null) { i.FirewallBlocks = fw.Value.blocks; i.FirewallAllowed = fw.Value.allowed; }
+                }
+                if (i.LocalServer != null && i.LocalServer.Ready)
+                {
+                    i.CoopPortTested = true;
+                    i.CoopPortMs = CoopPortProbe.Probe("127.0.0.1", CoopSupport.DirectPort, 3000, out i.CoopPortError);
+                }
+                try { i.LastBackup = Backups.List().FirstOrDefault(); } catch { }
+            }
+            else if (i.Connected && c != null)
+            {
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    var h = c.Info();
+                    i.HelperLatencyMs = (int)sw.ElapsedMilliseconds;
+                    if (h != null) i.Host = h;
+                }
+                catch (Exception ex) { i.HelperError = ex.Message; }
+                if (i.Host != null && i.Host.CoopReady && i.Mode != Settings.ModeSteam && !string.IsNullOrEmpty(i.DirectAddress))
+                {
+                    i.CoopPortTested = true;
+                    i.CoopPortMs = CoopPortProbe.Probe(i.DirectAddress, CoopSupport.DirectPort, 4500, out i.CoopPortError);
+                }
+            }
+
+            var items = Checkup.Evaluate(i);
+            foreach (var it in items)
+            {
+                if (it.Title == "防火墙" && it.Level == CheckLevel.Fail && i.IsAdmin && bannerlordExe != null)
+                {
+                    string exe = bannerlordExe;
+                    it.ActionText = "帮我修";
+                    it.Action = () =>
+                    {
+                        int n = FirewallRules.DisableBlocks(exe);
+                        Firewall.EnsureProgramRule("卡拉迪亚联机助手-骑砍2", exe);
+                        MessageBox.Show(checkupForm, $"停用了 {n} 条阻止规则，并放行了骑砍2。", AppInfo.Name);
+                    };
+                }
+                else if (it.Title == "模组模式" && it.Level == CheckLevel.Fail)
+                {
+                    it.ActionText = "切到 Coop 联机";
+                    it.Action = () => SwitchPlayMode(Settings.PlayOnline);
+                }
+                else if (it.Title == "模组" && it.Level == CheckLevel.Fail && !i.IsHost && i.Plan != null && i.Plan.NeedCount > 0)
+                {
+                    it.ActionText = "一键同步";
+                    it.Action = () => { checkupForm?.Close(); SyncNow(); };
+                }
+            }
+            return items;
+        }
         void UpdateGameAddrHint() => ShowCoopCard();
 
         /// <summary>测试用：假装已经连上房主，看界面怎么显示。</summary>

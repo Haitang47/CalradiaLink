@@ -1,4 +1,4 @@
-卡拉迪亚联机助手 v0.5.0 使用说明
+卡拉迪亚联机助手 v0.6.0 使用说明
 ================================
 
 它管三件事：
@@ -232,6 +232,9 @@ Coop 由 Bannerlord-Coop-Team 开发，免费；它的许可证不允许别人�
 
 八、连不上怎么办
 --------------
+- 先点「Coop 房间」里的「联机体检」：查游戏、Coop 版本、模组模式、组网、线路、防火墙，
+  还会真的去敲一下房主的 Coop 端口（UDP 4200）。红叉照着「怎么办」做，能自动修的点「帮我修」；
+  搞不定就点「复制结果」发给房主 / 朋友。
 - 看「联机」页的状态和「日志」页。「房间成员」里每个人后面写着「直连」或「走中继」和延迟；
   「走中继」且很卡时，游戏里改用「Steam Lobbies」进试试（走 Steam 自己的中继），或者两边重新点一次「连接」。
 - Steam P2P 连不上：确认双方 Steam 都在线、不是离线模式；成员填的是房主的 Steam ID（不是自己的）；
@@ -253,12 +256,23 @@ Coop 由 Bannerlord-Coop-Team 开发，免费；它的许可证不允许别人�
 - 不想自动查：data\settings.json 里把 AutoCheckUpdate 改成 false。右上角「检查更新」随时可以手动查。
 
 
-十、文件都在哪
-------------
+十、存档备份（房主）
+-----------------
+- 开 Coop 服务器时助手自动备份一份（玩之前的样子），玩的时候每次存档、Coop 自动存档都备份一份，关服后再查一遍。
+  每个存档留最近 10 份，.sav 和记录角色归属的 .json 一起备份。
+- 回档：「Coop 房间」→「存档备份」→ 选一份 →「恢复成新存档」。存成新名字（比如 save004_r1214_2130），不覆盖原来的；
+  然后「Host Co-op Sandbox」选它开服（恢复前先关掉服务器窗口）。
+- 换人当房主：选一份 →「打包发给朋友…」，对方解压到自己的「文档\Mount and Blade II Bannerlord\Game Saves」。
+- 不想自动备份：在「存档备份」窗口里取消勾选「自动备份」。
+
+
+十一、文件都在哪
+--------------
 - 助手设置和整合包清单：助手目录\data\
 - 组网组件：助手目录\easytier\
 - 模组备份：游戏目录\CalradiaLink_backup\
 - 官方启动器设置的备份：文档\Mount and Blade II Bannerlord\Configs\LauncherData.xml.calradialink-original
+- Coop 存档备份：文档\Mount and Blade II Bannerlord\CalradiaLink_SaveBackups\
 
 本工具为朋友间非商业自用。骑砍2 版权归 TaleWorlds，各模组版权归原作者。
 Bannerlord Coop 版权归 Bannerlord Coop 项目，助手不附带、不转发它的任何文件，只从它的官方渠道下载。
