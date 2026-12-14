@@ -1,43 +1,53 @@
 # 卡拉迪亚联机助手（CalradiaLink）
 
-骑马与砍杀 2（Mount & Blade II: Bannerlord）朋友联机小工具：
+骑马与砍杀 2（Mount & Blade II: Bannerlord）朋友联机小工具。和 [Bannerlord Coop](https://github.com/Bannerlord-Coop-Team/BannerlordCoop) 配合，几个朋友在同一个沙盒世界里各玩各的角色。
 
-- 一键安装 / 更新 [Bannerlord Coop](https://github.com/Bannerlord-Coop-Team/BannerlordCoop) 联机模组（从官方发布页下载并校验 SHA256）
-- 「Coop 联机 / 单机模组」一键切换：切到联机前记住你原来的模组勾选，切回来原样恢复
-- 房主发布整合包，成员一键同步模组；成员也能把自己的模组提交给房主
-- 内置组网（EasyTier）和 Steam P2P，用来同步模组和直连
-- Coop 界面中英对照（游戏本身选「简体中文」就是中文，只有 Coop 自己的界面是英文）
+![成员看到的界面：房主开好了服务器、加了新模组](docs/screenshot-member.png)
+
+## 它能做什么
+
+- **一键装 Coop**：从 Coop 官方发布页下载并校验 SHA256，装好前置检查。
+- **Coop 房间状态**：房主开好服务器，成员的助手马上变绿、弹通知，显示直连地址，Coop 密码一键复制。
+- **连通道**：内置组网（EasyTier）把大家放进同一个虚拟局域网，游戏里「Direct」填 `10.126.126.1` 就能进；也支持 Steam P2P。助手自动放行防火墙。
+- **一起加模组**：房主装了新模组，助手会提醒「加进整合包并发布」；成员那边马上弹通知，写清楚新加了什么、要下多少，一键同步。成员也能把自己的模组提交给房主。
+- **单机 / 联机一键切换**：切到 Coop 前记住你原来的模组勾选，切回来原样恢复。
+- **打开就连**：记住上次的房间，打开助手自动连上。
+- **Coop 中英对照**：游戏选「简体中文」就是中文，只有 Coop 自己的界面是英文，助手里有对照表。
+
+## 指南
+
+| 你是 | 看这篇 |
+|---|---|
+| 开房的人 | **[房主指南](docs/host-guide.md)** |
+| 加入的人 | **[成员指南](docs/member-guide.md)** |
+| 想加模组 | **[一起加模组](docs/mods.md)** |
+
+压缩包里的 `使用说明.txt` 是离线版的完整说明。
 
 ## 下载
 
-到右边的 **Releases** 下载 `CalradiaLink-v*.zip`，解压到任意文件夹，运行 `CalradiaLink.exe`。
+到 **[Releases](https://github.com/Haitang47/CalradiaLink/releases)** 下载 `CalradiaLink-v*.zip`，解压到任意文件夹，运行 `CalradiaLink.exe`。
 Windows 弹出「Windows 已保护你的电脑」时，点「更多信息」→「仍要运行」（助手没有数字签名）。
 
 国内打不开 GitHub 的话，让已经下好的朋友用微信 / QQ 直接发这个压缩包（约 13 MB）。
 
-## 朋友第一次用（Coop 联机）
+## 三分钟上手
 
-1. 在 Steam 装好骑砍 2，版本要和房主一样（助手顶上会显示版本，目前是 v1.5.7）。
-2. 解压助手，打开 `CalradiaLink.exe`，它会自动找到游戏。
-3. 点「③ 启动游戏」→ 顶上点「Coop 联机」→ 选「从官方发布页下载安装」。
-   国内下不动就选「打开创意工坊页面」，在 Steam 里订阅 Coop。
-4. 点「启动骑砍2」→ 主菜单点「Join Co-op Sandbox」→ 在「Steam Lobbies」里找到房主的房间 → 输入房主给的密码 → 加入。
-5. 第一次加入会让你建自己的角色，建完就进到房主的世界里。
-6. 玩完回助手点「单机模组」，你原来的模组勾选原样恢复。
+**房主**
+1. 「联机」页：身份选「我开房」，定一个房间名和房间密码发给朋友，点「连接」。
+2. 「启动游戏」页：点「Coop 联机」（没装 Coop 会一键安装），再到「整合包」页点「发布整合包」。
+3. 启动游戏 → 主菜单选 **「沙盒」**（别选「战役」）建角色 → 进大地图存档 → 回主菜单「Host Co-op Sandbox」→ Host。
 
-## 房主开房
+**成员**
+1. 「联机」页：身份选「我加入」，房间名、密码、联机方式和房主一样，点「连接」。
+2. 顶上提示要同步就点「一键同步」；点「获取 / 更新 Coop…」装 Coop。
+3. 「Coop 房间」变绿后启动游戏 →「Join Co-op Sandbox」→「Direct」填 `10.126.126.1`（或在「Steam Lobbies」找房主）→ 粘贴密码。
 
-1. 助手里点「Coop 联机」，再点「启动骑砍2」。
-2. 主菜单选 **「沙盒」**（别选「战役」，战役存档不能开房）→ 建角色 → 进大地图后存档 → 回主菜单。
-3. 点「Host Co-op Sandbox」→ 选刚才的存档 → 选谁能看到房间（Friends Only = 只有 Steam 好友）→ 可设密码 → Host。
-4. 会多开一个低分辨率的服务器窗口，玩的时候别关；如果弹出「Safe Mode」窗口，点「否」。
-5. 结束前按 Esc 存档。所有人的角色都存在房主电脑上：存档旁边同名的 `.json` 按 Steam 账号记录每个人的角色，备份时和 `.sav` 一起拷。
-
-更多说明见压缩包里的 `使用说明.txt`。
+![房主的整合包页：发现新装的模组](docs/screenshot-host.png)
 
 ## 说明
 
-- 助手**不包含** Bannerlord Coop 的任何文件。Coop 由 Bannerlord Coop 团队开发，它的许可证不允许别人转发或修改，助手只从它的官方渠道下载。
+- 助手**不包含** Bannerlord Coop 的任何文件。Coop 由 Bannerlord Coop 团队开发，它的许可证不允许别人转发或修改，助手只从它的官方渠道下载，也只读取 Coop 服务器进程的启动参数来显示房间状态。
 - 发布包里带了 [EasyTier](https://github.com/EasyTier/EasyTier)（LGPL-3.0），许可证见 `easytier/LICENSE-EasyTier.txt`。
 - 和 TaleWorlds、Bannerlord Coop 团队都没有关系。
 

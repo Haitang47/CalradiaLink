@@ -239,4 +239,46 @@ namespace CalradiaLink
             return b;
         }
     }
+
+    /// <summary>两版整合包差在哪：新加 / 更新 / 去掉了哪些模组。</summary>
+    public class PackDiff
+    {
+        public List<PackMod> Added = new List<PackMod>();
+        public List<PackMod> Removed = new List<PackMod>();
+        public List<(PackMod Old, PackMod New)> Updated = new List<(PackMod Old, PackMod New)>();
+        public bool OrderChanged;
+        public bool IsEmpty => Added.Count == 0 && Removed.Count == 0 && Updated.Count == 0 && !OrderChanged;
+
+        public static PackDiff Compare(Modpack oldPack, Modpack newPack)
+        {
+            var d = new PackDiff();
+            if (newPack == null) return d;
+            var oldMods = oldPack?.Mods ?? new List<PackMod>();
+            foreach (var m in newPack.Mods)
+            {
+                var o = oldMods.FirstOrDefault(x => ModuleIndex.Eq(x.Id, m.Id));
+                if (o == null) d.Added.Add(m);
+                else if (o.Hash != m.Hash || o.Version != m.Version) d.Updated.Add((o, m));
+            }
+            foreach (var o in oldMods) if (newPack.FindMod(o.Id) == null) d.Removed.Add(o);
+            if (oldPack != null) d.OrderChanged = !oldPack.LoadOrder.SequenceEqual(newPack.LoadOrder, StringComparer.OrdinalIgnoreCase);
+            return d;
+        }
+
+        public string Describe(int max = 6)
+        {
+            string Names(IEnumerable<string> xs)
+            {
+                var l = xs.ToList();
+                return string.Join("、", l.Take(max)) + (l.Count > max ? $" 等 {l.Count} 个" : "");
+            }
+            var parts = new List<string>();
+            if (Added.Count > 0) parts.Add("新加了 " + Names(Added.Select(m => m.Name ?? m.Id)));
+            if (Updated.Count > 0) parts.Add("更新了 " + Names(Updated.Select(u => u.Old.Version != u.New.Version
+                ? $"{u.New.Name ?? u.New.Id}（{u.Old.Version} → {u.New.Version}）" : (u.New.Name ?? u.New.Id))));
+            if (Removed.Count > 0) parts.Add("去掉了 " + Names(Removed.Select(m => m.Name ?? m.Id)));
+            if (parts.Count == 0 && OrderChanged) parts.Add("调整了加载顺序");
+            return string.Join("；", parts);
+        }
+    }
 }

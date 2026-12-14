@@ -35,6 +35,14 @@ namespace CalradiaLink
         public string PackName { get; set; }
         public int PackRevision { get; set; }
         public string PackHash { get; set; }
+        // Coop 服务器（v0.4.0 起）
+        public bool CoopOpen { get; set; }
+        public bool CoopReady { get; set; }
+        public string CoopSave { get; set; }
+        public string CoopVisibility { get; set; }
+        public bool CoopHasPassword { get; set; }
+        /// <summary>只有设了房间名和房间密码（请求要带房间密钥）时才会发。</summary>
+        public string CoopPassword { get; set; }
     }
 
     public class HelloResponse

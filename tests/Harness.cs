@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -27,6 +28,8 @@ namespace CalradiaLink
         static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
+            MainForm.QuietNotifications = true;
+            if (args.Length > 1 && args[0] == "--write-icon") { Theme.WriteIco(args[1]); Console.WriteLine("图标：" + args[1]); return 0; }
             startPrint = RealLauncherFingerprint();
             string root = args[0];
             string realGame = args[1];
@@ -38,6 +41,16 @@ namespace CalradiaLink
             if (args.Length > 2 && args[2] == "--easytier-live") return EasyTierLive(root);
             if (args.Length > 2 && args[2] == "--install-coop") return InstallCoopReal(realGame);
             if (args.Length > 2 && args[2] == "--switch-coop") return SwitchCoopReal(realGame);
+            if (args.Length > 2 && args[2] == "--probe-coop")
+            {
+                // 只读：看看真游戏目录下有没有 Coop 服务器在跑（密码只显示有没有）
+                var t = Stopwatch.StartNew();
+                var st = CoopServerProbe.Find(GameLocator.Locate(realGame));
+                Console.WriteLine(st == null ? "没有在跑的 Coop 服务器" :
+                    $"Coop 服务器 PID {st.Pid}：存档 {st.Save}，可见 {st.Visibility}（{st.VisibilityText}），密码{(st.Password.Length > 0 ? "有" : "无")}，UDP {CoopSupport.DirectPort} {(st.Ready ? "已在监听" : "还没监听")}");
+                Console.WriteLine($"查一次 {t.ElapsedMilliseconds} ms");
+                return 0;
+            }
             if (args.Length > 2 && args[2] == "--download-easytier")
             {
                 AppPaths.AppDir = root;
@@ -125,7 +138,8 @@ namespace CalradiaLink
             {
                 RoomKey = "k1", PendingDir = pending, GetPack = () => pack,
                 ResolveModDir = id => hostIdx.Find(id)?.Dir,
-                GetHostInfo = () => new HostInfo { Nick = "房主小明", GameVersion = host.Version, HasPack = true, PackRevision = pack.Revision, PackHash = pack.ContentHash() },
+                GetHostInfo = () => new HostInfo { Nick = "房主小明", GameVersion = host.Version, HasPack = true, PackRevision = pack.Revision, PackHash = pack.ContentHash(),
+                    CoopOpen = true, CoopReady = true, CoopSave = "save004", CoopVisibility = "public", CoopHasPassword = true, CoopPassword = "pw 1" },
                 GetSelf = () => new MemberInfo { Nick = "房主小明", IsHost = true },
             };
             server.Start(47811);
@@ -139,6 +153,8 @@ namespace CalradiaLink
                 var client = new SyncClient("127.0.0.1:47811", "k1");
                 var hello = client.Hello(new MemberInfo { Nick = "新加坡阿杰", GameVersion = host.Version, LatencyMs = 42 });
                 Check(hello.Members.Count == 2 && hello.Members.Any(m => m.Nick == "新加坡阿杰"), "成员签到后能看到 2 个人");
+                Check(hello.Host.CoopOpen && hello.Host.CoopReady && hello.Host.CoopSave == "save004" && hello.Host.CoopPassword == "pw 1",
+                    "成员签到时能拿到房主 Coop 服务器的状态（开好了、存档、密码）");
 
                 var member = GameLocator.Locate(memberDir);
                 var memberIdx = ModuleScanner.Scan(member);
@@ -209,6 +225,7 @@ namespace CalradiaLink
 
                 // -----------------------------------------------------------
                 CoopSteps(root, real, officials);
+                CoopChannelSteps(root);
 
                 // -----------------------------------------------------------
                 Console.WriteLine("== 5. 成员提交新模组给房主");
@@ -587,7 +604,7 @@ namespace CalradiaLink
             foreach (bool asHost in new[] { true, false })
             {
                 var st = new Settings { Nick = asHost ? "房主小明" : "新加坡阿杰", IsHost = asHost, RoomName = "卡拉迪亚开黑", RoomSecret = "123456",
-                    ConnMode = asHost ? Settings.ModeEasyTier : Settings.ModeSteam, SteamHost = asHost ? "" : "房主小明 (76561190000000001)" };
+                    ConnMode = Settings.ModeEasyTier, KnownMods = new List<string>() };
                 st.Save();
                 using (var f = new MainForm(new string[0], hostDir))
                 {
@@ -596,7 +613,40 @@ namespace CalradiaLink
                     f.ShowInTaskbar = false;
                     f.Show();
                     Application.DoEvents();
+                    f.TestGameLabel(@"骑砍2 v1.5.7（build 26566465） · D:\SteamLibrary\steamapps\common\Mount & Blade II Bannerlord · 23 个模块");
                     var tabs = FindTabs(f);
+                    if (asHost)
+                    {
+                        Check(f.BannerText.Contains("发现新装的模组"), "房主装了新模组（整合包里没有的）：顶上提醒「加进整合包并发布」");
+                        f.CoopProbePaused = true;
+                        f.ApplyCoopLocal(new CoopServerState { Save = "save004", Visibility = "public", Password = "123", Ready = true });
+                        Check(f.CoopCardText.Contains("你的 Coop 服务器开好了") && f.CoopCardText.Contains("save004"), "房主开了 Coop 服务器：联机页显示「开好了」和存档名");
+                    }
+                    else
+                    {
+                        var before = Json.Load<Modpack>(AppPaths.PackFile);
+                        var after = Json.Deserialize<Modpack>(Json.Serialize(before));
+                        after.Revision = before.Revision + 1;
+                        var add1 = new PackMod { Id = "Bannerlord.Diplomacy", Name = "Diplomacy", Version = "v1.2.6", Hash = "d", Size = 4200000 };
+                        var add2 = new PackMod { Id = "BetterTroops", Name = "Better Troops", Version = "v1.0.3", Hash = "b", Size = 900000 };
+                        after.Mods.Add(add1); after.Mods.Add(add2);
+                        after.LoadOrder.Add(add1.Id); after.LoadOrder.Add(add2.Id);
+                        var plan = new SyncPlan { Pack = after };
+                        foreach (var m in new[] { add1, add2 })
+                        {
+                            var mp = new ModPlan { Mod = m, State = ModState.Missing };
+                            mp.Download.Add(new PackFile { P = "SubModule.xml", S = m.Size, H = m.Hash });
+                            plan.Mods.Add(mp);
+                        }
+                        var hostInfo = new HostInfo { Nick = "房主小明", AppVersion = AppInfo.Version, GameVersion = "v1.5.7", HasPack = true, PackRevision = after.Revision,
+                            CoopOpen = true, CoopReady = true, CoopSave = "save004", CoopVisibility = "public", CoopHasPassword = true, CoopPassword = "123" };
+                        f.TestShowHost(hostInfo, plan, before);
+                        Application.DoEvents();
+                        Check(f.BannerText.Contains("新加了 Diplomacy、Better Troops") && f.BannerText.Contains("要下载 2 个模组"),
+                            "房主加了模组：成员顶上提醒新加了啥、要下多少，有「一键同步」");
+                        Check(f.CoopCardText.Contains("房主的 Coop 服务器开好了") && f.CoopCardText.Contains("Direct") && f.CoopCardText.Contains(EasyTier.HostIp),
+                            "房主开了服务器：成员联机页显示怎么进（Direct 填 " + EasyTier.HostIp + "）");
+                    }
                     for (int t = 0; t < tabs.TabCount; t++)
                     {
                         if (!asHost && t > 1) continue;
@@ -627,7 +677,7 @@ namespace CalradiaLink
                         Application.DoEvents();
                         Check(LauncherData.Selected(uiLd).SequenceEqual(ownSel, StringComparer.OrdinalIgnoreCase), $"界面点「单机模组」：恢复成原来的 {ownSel.Count} 个模块");
                         Shot(f, Path.Combine(root, "ui-host-tab3-single.png"));
-                        FindCtl<Button>(f, x => x.Text == "Coop 中英对照")?.PerformClick();
+                        FindCtl<Button>(f, x => x.Text == "Coop 中英对照" && x.Visible)?.PerformClick();
                         Application.DoEvents();
                         var gf = Application.OpenForms.Cast<Form>().FirstOrDefault(x => x.Text == "Coop 界面中英对照");
                         Check(gf != null && FindCtl<TextBox>(gf, x => x.Text.Contains("Host Co-op Sandbox") && x.Text.Contains("开房")) != null, "「Coop 中英对照」能打开，里面有开房、加入、报错的对照");
@@ -641,6 +691,43 @@ namespace CalradiaLink
 
             Console.WriteLine(failures == 0 ? "\n全部通过" : $"\n有 {failures} 项失败");
             return failures == 0 ? 0 : 1;
+        }
+
+        /// <summary>Coop 通道：认出 Coop 服务器进程、看端口、整合包改动说明。</summary>
+        static void CoopChannelSteps(string root)
+        {
+            Console.WriteLine("== 4d. Coop 通道和加模组提醒");
+            string exe = "\"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Mount & Blade II Bannerlord\\bin\\Win64_Shipping_Client\\Bannerlord.exe\"";
+            var st = CoopServerState.Parse(exe + " /singleplayer /server _MODULES_*Native*Coop*_MODULES_ /coopsave save004 /coopowner 67384 /coopvisibility public /cooppassword \"a b\"");
+            Check(st != null && st.Save == "save004" && st.Visibility == "public" && st.Password == "a b", "从命令行认出 Coop 服务器：存档、可见范围、带空格的密码");
+            Check(CoopServerState.Parse(exe + " /singleplayer _MODULES_*Native*Coop*_MODULES_") == null, "普通的游戏进程不会被当成服务器");
+            var st2 = CoopServerState.Parse(exe + " /singleplayer /server /coopsave save007 /coopvisibility none");
+            Check(st2 != null && st2.Password == "" && st2.VisibilityText.Contains("不公开"), "没密码、不公开的服务器也能认出来");
+
+            using (var u = new System.Net.Sockets.UdpClient(0))
+            {
+                int port = ((System.Net.IPEndPoint)u.Client.LocalEndPoint).Port;
+                var ports = CoopServerProbe.UdpPorts(Process.GetCurrentProcess().Id);
+                Check(ports.Contains(port), $"能看到进程在监听的 UDP 端口（测试端口 {port}，用来判断服务器开好没）");
+            }
+            var t0 = Stopwatch.StartNew();
+            var none = CoopServerProbe.Find(GameLocator.Locate(Path.Combine(root, "host")));
+            Check(none == null, $"假游戏目录下没有 Coop 服务器（查一次 {t0.ElapsedMilliseconds} ms）");
+
+            var a = new Modpack { Revision = 1, LoadOrder = { "Native", "Harmony", "Old" } };
+            a.Mods.Add(new PackMod { Id = "Harmony", Name = "Harmony", Version = "v2.2", Hash = "h1" });
+            a.Mods.Add(new PackMod { Id = "Old", Name = "旧模组", Version = "v1", Hash = "o1" });
+            var b = new Modpack { Revision = 2, LoadOrder = { "Native", "Harmony", "Diplomacy" } };
+            b.Mods.Add(new PackMod { Id = "Harmony", Name = "Harmony", Version = "v2.3", Hash = "h2" });
+            b.Mods.Add(new PackMod { Id = "Diplomacy", Name = "外交", Version = "v1.2", Hash = "d1" });
+            var d = PackDiff.Compare(a, b);
+            string text = d.Describe();
+            Check(d.Added.Count == 1 && d.Removed.Count == 1 && d.Updated.Count == 1, "整合包改动：新加 1、更新 1、去掉 1");
+            Check(text.Contains("新加了 外交") && text.Contains("Harmony（v2.2 → v2.3）") && text.Contains("去掉了 旧模组"), "改动说明：" + text);
+            var same = PackDiff.Compare(a, a);
+            Check(same.IsEmpty, "同一版没有改动");
+            var order = new Modpack { Revision = 2, LoadOrder = { "Native", "Old", "Harmony" }, Mods = a.Mods };
+            Check(PackDiff.Compare(a, order).Describe() == "调整了加载顺序", "只改顺序时说「调整了加载顺序」");
         }
 
         static TabControl FindTabs(Control c)

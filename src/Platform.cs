@@ -45,6 +45,11 @@ namespace CalradiaLink
         public string PlayMode { get; set; } = "";
         public string PackName { get; set; } = "我们的整合包";
         public string GithubMirror { get; set; } = "";
+        /// <summary>打开助手时自动连上次的房间（连成功过一次才会自动连）。</summary>
+        public bool AutoConnect { get; set; } = true;
+        public bool ConnectedOnce { get; set; }
+        /// <summary>房主：已经提醒过的第三方模组（null = 还没初始化，第一次打开时把已装的都算进来）。</summary>
+        public List<string> KnownMods { get; set; }
 
         // 2026-12 实测：public.easytier.cn / .top 已经解析不到了；这两个社区节点能连（一个在国内，一个在美国）
         public const string DefaultRelays = "tcp://dreamlife.indevs.in:11010 tcp://easytier-us.slarker.me:11010";
