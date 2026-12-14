@@ -37,6 +37,10 @@ namespace CalradiaLink
             SaveBackup.BackupRootOverride = Path.Combine(root, "savebackups");
             string realBackupRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mount and Blade II Bannerlord", "CalradiaLink_SaveBackups");
             realBackupExisted = Directory.Exists(realBackupRoot);
+            // Coop 配置文件也一律指向测试目录
+            string realCoopCfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mount and Blade II Bannerlord", "CoopData", "mod-config.json");
+            realCoopCfgPrint = File.Exists(realCoopCfg) ? Sha256File(realCoopCfg) : "";
+            CoopConfigFile.PathOverride = Path.Combine(root, "coopdata", "mod-config.json");
             string realGame = args[1];
             Log.Line += s => Console.WriteLine("    " + s);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -247,6 +251,7 @@ namespace CalradiaLink
                 CoopChannelSteps(root);
                 UpdaterSteps(root);
                 CheckupAndBackupSteps(root, realGame);
+                CoopSettingsSteps(root);
 
                 // -----------------------------------------------------------
                 Console.WriteLine("== 5. 成员提交新模组给房主");
@@ -685,6 +690,7 @@ namespace CalradiaLink
                     }
                     Check(FindCtl<Button>(f, x => x.Text == "联机体检" && x.Visible) != null, (asHost ? "房主" : "成员") + "的「Coop 房间」卡片里有「联机体检」");
                     Check((FindCtl<Button>(f, x => x.Text == "存档备份" && x.Visible) != null) == asHost, asHost ? "房主有「存档备份」按钮" : "成员没有「存档备份」按钮");
+                    Check((FindCtl<Button>(f, x => x.Text == "服务器设置" && x.Visible) != null) == asHost, asHost ? "房主有「服务器设置」按钮" : "成员没有「服务器设置」按钮");
                     {
                         // 在真实窗口里把体检跑一遍（测试环境：没开组网，所以会有红叉，但不能出错）
                         var task = System.Threading.Tasks.Task.Run(() => f.RunCheckup());
@@ -773,6 +779,10 @@ namespace CalradiaLink
             Check(RealLauncherFingerprint() == realPrint, "测试全程没碰你真实的官方启动器设置（和它的备份文件）");
             Check(realBackupExisted || !Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mount and Blade II Bannerlord", "CalradiaLink_SaveBackups")),
                 "测试全程没往你真实的文档里写存档备份");
+            {
+                string rc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mount and Blade II Bannerlord", "CoopData", "mod-config.json");
+                Check((File.Exists(rc) ? Sha256File(rc) : "") == realCoopCfgPrint, "测试全程没碰你真实的 Coop 配置文件");
+            }
 
             Console.WriteLine(failures == 0 ? "\n全部通过" : $"\n有 {failures} 项失败");
             return failures == 0 ? 0 : 1;
@@ -816,6 +826,108 @@ namespace CalradiaLink
         }
 
         static bool realBackupExisted;
+        static string realCoopCfgPrint;
+
+        static string Sha256File(string path)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var fs = File.OpenRead(path))
+                return BitConverter.ToString(sha.ComputeHash(fs));
+        }
+
+        /// <summary>测试用的 Coop 配置：带 BOM、CRLF、注释、一项被注释掉、字符串里有 //。</summary>
+        static void WriteFakeCoopConfig(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string t = string.Join("\r\n", new[]
+            {
+                "{",
+                "  // 测试用配置，注释里有网址 https://example.com//x",
+                "  \"difficulty\": {",
+                "    // 玩家受到的伤害",
+                "    \"playerReceivedDamage\": \"VeryEasy\",",
+                "    \"combatAIDifficulty\": \"VeryEasy\",",
+                "    // \"clanMemberDeathChance\": \"VeryEasy\",",
+                "    \"battleDeath\": \"VeryEasy\",",
+                "    \"birthAndDeath\": true,",
+                "  },",
+                "  \"modOptions\": {",
+                "    \"note\": \"a//b\",",
+                "    \"battleSize\": 1000,",
+                "    \"smithingStaminaRecoveryMultiplier\": 0.6,",
+                "    \"preferredBattleHosts\": [],",
+                "  }",
+                "}",
+                "",
+            });
+            File.WriteAllBytes(path, new byte[] { 0xEF, 0xBB, 0xBF }.Concat(new System.Text.UTF8Encoding(false).GetBytes(t)).ToArray());
+        }
+
+        /// <summary>Coop 服务器设置：读、只改值、注释格式不动、加回被注释掉的项、坏文件不写。</summary>
+        static void CoopSettingsSteps(string root)
+        {
+            Console.WriteLine("== 4h. Coop 服务器设置");
+            string path = Path.Combine(root, "cfgtest", "mod-config.json");
+            WriteFakeCoopConfig(path);
+            var orig = File.ReadAllBytes(path);
+            var cf = CoopConfigFile.Load(path);
+            Check(cf.Get("combatAIDifficulty") == "\"VeryEasy\"" && cf.Get("battleSize") == "1000" && cf.Get("birthAndDeath") == "true" && cf.Get("clanMemberDeathChance") == null,
+                "读 Coop 配置：认得出字符串、数字、开关；被 // 注释掉的项算没写");
+            cf.Set("battleDeath", "difficulty", "\"Easy\"");
+            cf.Set("clanMemberDeathChance", "difficulty", "\"Realistic\"");
+            cf.Set("battleSize", "modOptions", "600");
+            cf.Save();
+            var raw = File.ReadAllBytes(path);
+            string txt = new System.Text.UTF8Encoding(false).GetString(raw, 3, raw.Length - 3);
+            var re = CoopConfigFile.Load(path);
+            Check(re.Get("battleDeath") == "\"Easy\"" && re.Get("clanMemberDeathChance") == "\"Realistic\"" && re.Get("battleSize") == "600" && re.Get("combatAIDifficulty") == "\"VeryEasy\"",
+                "改了三项（其中一项原来被注释掉，加回 difficulty 里），别的没动");
+            int iDiff = txt.IndexOf("\"difficulty\""), iMod = txt.IndexOf("\"modOptions\""), iNew = txt.IndexOf("\"clanMemberDeathChance\": \"Realistic\"");
+            Check(raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF && !txt.Replace("\r\n", "").Contains("\n") && txt.Contains("// \"clanMemberDeathChance\": \"VeryEasy\",")
+                  && txt.Contains("https://example.com//x") && txt.Contains("\"note\": \"a//b\"") && iNew > iDiff && iNew < iMod,
+                "保存后 BOM、CRLF 换行、注释、字符串里的 // 都原样保留");
+            Check(File.Exists(path + ".before-calradialink") && File.ReadAllBytes(path + ".before-calradialink").SequenceEqual(orig), "第一次保存前留了一份原来的文件（.before-calradialink）");
+
+            // 坏文件：不写
+            string bad = Path.Combine(root, "cfgtest", "bad.json");
+            File.WriteAllText(bad, "{ \"difficulty\": {\r\n    \"battleDeath\": \"VeryEasy\",\r\n  ");
+            var badBytes = File.ReadAllBytes(bad);
+            var bc = CoopConfigFile.Load(bad);
+            bc.Set("battleDeath", "difficulty", "\"Easy\"");
+            bool threw = false;
+            try { bc.Save(); } catch { threw = true; }
+            Check(threw && File.ReadAllBytes(bad).SequenceEqual(badBytes), "配置文件本来就坏了：拒绝保存，文件不动");
+            string dup = Path.Combine(root, "cfgtest", "dup.json");
+            File.WriteAllText(dup, "{ \"a\": {\n  \"battleSize\": 1,\n  \"battleSize\": 2\n} }");
+            threw = false;
+            try { CoopConfigFile.Load(dup).Set("battleSize", "a", "3"); } catch { threw = true; }
+            Check(threw, "同一个设置出现两次：不乱改");
+            Check(CoopConfigFile.Load(Path.Combine(root, "cfgtest", "没有.json")) == null, "还没有配置文件（没开过 Coop 服务器）：返回空，不出错");
+
+            // 窗口
+            string uiPath = CoopConfigFile.PathOverride;
+            WriteFakeCoopConfig(uiPath);
+            using (var form = new CoopSettingsForm(CoopConfigFile.Load(), () => true) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ShowInTaskbar = false })
+            {
+                form.Show();
+                for (int k = 0; k < 5; k++) Application.DoEvents();
+                form.SetValue("combatAIDifficulty", "\"Realistic\"");
+                form.SetValue("battleDeath", "\"Easy\"");
+                var ch = form.SaveChanges();
+                var after = CoopConfigFile.Load();
+                Check(ch.Count == 2 && ch.Contains("英雄战死：非常简单：所有英雄都不会战死 → 简单：只有玩家不会战死")
+                      && after.Get("combatAIDifficulty") == "\"Realistic\"" && after.Get("battleDeath") == "\"Easy\"" && after.Get("clanMemberDeathChance") == null,
+                    "设置窗口：只写改过的项（" + string.Join("；", ch) + "）");
+                Check(form.SaveChanges().Count == 0, "设置窗口：没改动就不写文件");
+                Shot(form, Path.Combine(root, "ui-coop-settings.png"));
+            }
+            using (var form = new CoopSettingsForm(null, () => false) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ShowInTaskbar = false })
+            {
+                form.Show();
+                Application.DoEvents();
+                Check(FindCtl<Button>(form, x => x.Text == "保存") is Button b && !b.Enabled, "还没有配置文件时：窗口能打开，提示先开一次服务器，「保存」是灰的");
+            }
+        }
 
         /// <summary>界面截图用的成员体检：大部分正常，走中继、模式和端口有问题。</summary>
         static CheckupInput DemoMemberCheckup() => new CheckupInput

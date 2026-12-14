@@ -85,7 +85,7 @@ namespace CalradiaLink
         NavBar nav;
         Banner banner;
         NotifyIcon tray;
-        Button btnUpdate, btnBackups;
+        Button btnUpdate, btnBackups, btnCoopSettings;
         readonly List<Control> busyDisabled = new List<Control>();
 
         public MainForm(string[] args, string gameDirOverride)
@@ -247,8 +247,9 @@ namespace CalradiaLink
             btnCopyCoopAddr = Btn("复制直连地址", CopyCoopAddress);
             btnCopyCoopPwd = Btn("复制 Coop 密码", CopyCoopPassword);
             btnBackups = Btn("存档备份", ShowBackups);
+            btnCoopSettings = Btn("服务器设置", ShowCoopSettings);
             var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, BusyBtn("启动骑砍2", () => { tabs.SelectedIndex = 2; Launch(); }, false),
-                Btn("联机体检", ShowCheckup, ButtonKind.Primary), btnBackups, Btn("Coop 中英对照", ShowCoopGlossary));
+                Btn("联机体检", ShowCheckup, ButtonKind.Primary), btnBackups, btnCoopSettings, Btn("Coop 中英对照", ShowCoopGlossary));
             Theme.CollapseWhenEmpty(lblCoopDetail);
             var coopCard = new Card("Coop 房间", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
 
@@ -1223,6 +1224,7 @@ namespace CalradiaLink
             btnCopyCoopAddr.Text = addr != null ? "复制直连地址 " + addr : "复制直连地址";
             btnCopyCoopPwd.Visible = !string.IsNullOrEmpty(pwd);
             btnBackups.Visible = host;
+            btnCoopSettings.Visible = host;
             coopPasswordShown = pwd;
         }
 
@@ -1622,6 +1624,17 @@ namespace CalradiaLink
             if (backupForm != null && !backupForm.IsDisposed) { backupForm.Activate(); return; }
             backupForm = new SaveBackupForm(Backups, S, () => coopLocal != null);
             backupForm.Show(this);
+        }
+
+        CoopSettingsForm coopSettingsForm;
+        void ShowCoopSettings()
+        {
+            if (coopSettingsForm != null && !coopSettingsForm.IsDisposed) { coopSettingsForm.Activate(); return; }
+            CoopConfigFile cfg = null;
+            try { cfg = CoopConfigFile.Load(); }
+            catch (Exception ex) { Log.Warn("读 Coop 配置文件失败：" + ex.Message); }
+            coopSettingsForm = new CoopSettingsForm(cfg, () => coopLocal != null);
+            coopSettingsForm.Show(this);
         }
 
         // =====================================================================

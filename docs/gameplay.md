@@ -120,7 +120,11 @@
 
 ## 房主能改的服务器设置
 
-都在 `文档\Mount and Blade II Bannerlord\CoopData\mod-config.json`，改之前关掉服务器，改完重新开才生效。文件里每一项上面都有英文注释。
+游戏里的「战役选项」（难度）对联机是锁住的：你点「Host」时 Coop 会另开一个骑砍2 当服务器，你自己玩的那个窗口也算客户端，所以连房主也改不了。难度和下面这些规则都在房主电脑的 `文档\Mount and Blade II Bannerlord\CoopData\mod-config.json` 里，每次开服时生效，朋友进来自动跟着房主的设置。
+
+**最方便的改法**：助手「Coop 房间」里点「服务器设置」（房主才有），每一项都是中文下拉框，保存时只改值，注释原样保留，第一次保存前会留一份原文件（`mod-config.json.before-calradialink`）。改完要先在游戏里存档、关掉服务器窗口，再重新 Host 才生效。
+
+也可以用记事本直接改这个文件，文件里每一项上面都有英文注释。
 
 | 设置 | 默认 | 作用 |
 |---|---|---|
@@ -135,3 +139,4 @@
 | `playerKingdomClanTierRequired` | 4 | 家族几级能建国 |
 | `maxClansPerKingdom` | 0 | 一个王国最多几个家族，0 是不限 |
 | `battleDeath`（在 difficulty 里） | VeryEasy | VeryEasy：所有英雄打仗不会死；Easy：只有玩家不会死；Realistic：都会死 |
+| `combatAIDifficulty` 等其它难度项 | VeryEasy | VeryEasy / Easy / Realistic，对应游戏里的「非常简单 / 简单 / 真实」 |

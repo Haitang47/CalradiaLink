@@ -1,4 +1,4 @@
-卡拉迪亚联机助手 v0.6.0 使用说明
+卡拉迪亚联机助手 v0.7.0 使用说明
 ================================
 
 它管三件事：
@@ -254,6 +254,15 @@ Coop 由 Bannerlord-Coop-Team 开发，免费；它的许可证不允许别人�
 - 只换助手本身，设置、整合包、模组都不动；连着房间的话重启后自动连回去。
 - 国内打不开 GitHub：房主的助手比你新时，会提示「从房主那里更新」，从房主电脑下载并核对校验值。
 - 不想自动查：data\settings.json 里把 AutoCheckUpdate 改成 false。右上角「检查更新」随时可以手动查。
+
+
+九之二、难度和服务器设置（房主）
+----------------------------
+- 游戏里的「战役选项」是灰的（Managing campaign options is disabled on clients）：正常。Coop 的服务器是另一个骑砍2 窗口，
+  你玩的那个也算客户端，难度只能在服务器配置里改。
+- 助手「Coop 房间」→「服务器设置」：难度和联机规则都是中文下拉框，保存后下次开服生效
+  （先在游戏里存档 → 关掉服务器窗口 → 重新 Host）。
+- 配置文件在：文档\Mount and Blade II Bannerlord\CoopData\mod-config.json，第一次保存前会留一份 mod-config.json.before-calradialink。
 
 
 十、存档备份（房主）
