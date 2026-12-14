@@ -1,0 +1,7 @@
+# 编译输出和测试程序
+testbin/
+*.zip
+
+# dist 里只提交使用说明；exe、EasyTier 组件和运行时数据都不进仓库（发布包里有）
+dist/*
+!dist/使用说明.txt

@@ -1,0 +1,240 @@
+卡拉迪亚联机助手 v0.3.1 使用说明
+================================
+
+它管三件事：
+  1. 连接：把国内和新加坡的电脑连起来（三种方式任选，见下面「联机方式」）
+  2. 模组同步：房主勾选整合包，成员一键下载安装；成员也能把自己的模组提交给房主
+  3. 一键启动：按整合包的加载顺序启动骑砍2
+
+真正「在游戏里一起玩」靠联机模组。推荐 Bannerlord Coop（v0.1.9 起正式支持游戏 v1.5.7，
+最多 8 人共享一个沙盒世界），助手已经接好了它，见第七节。
+
+
+一、准备
+--------
+- 每个人都要 Steam 正版骑砍2，而且游戏版本一致（Steam → 骑砍2 属性 → 测试版 里切换）。
+- 把整个文件夹放到普通目录，比如 D:\骑砍联机助手（别放 C:\Program Files）。
+- 第一次打开可能弹「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
+  这是因为程序没有数字签名，不是病毒。360/火绒误报的话加信任。
+
+
+二、联机方式（大家要选同一种）
+----------------------------
+◆ Steam P2P（最省事，推荐先试）
+  - 走 Steam 自己的网络（Valve 在香港、新加坡都有中继），自动穿透，不用装东西、不用管理员。
+  - 要求：Steam 开着并且登录（不能是离线模式）。
+  - 房主：选「Steam P2P」→「我开房」→ 点「连接」→ 点「复制我的 Steam ID」发给朋友。
+  - 成员：选「Steam P2P」→「我加入」→ 在「房主 Steam ID」点下拉箭头，从好友里选房主
+          （或者粘贴房主发来的 ID）→ 点「连接」。
+  - 房间名、房间密码可以不填；填了的话大家要填一样的。
+  - 说明：助手借用 Steam 官方的公共测试程序 Spacewar（AppID 480）的身份走 Steam 网络，
+    所以连接期间 Steam 好友会看到你「正在玩 Spacewar」，断开或关掉助手就恢复。
+    这样不会和骑砍2本身抢网络，骑砍2照常可以开。
+  - 速度一般每秒几 MB，同步一百多 MB 的整合包要一两分钟。
+
+◆ 内置组网 EasyTier（虚拟局域网）
+  - 把大家拉进同一个虚拟局域网，房主固定是 10.126.126.1。游戏里想「填 IP 直连」时用它。
+  - 需要管理员权限（要建一块虚拟网卡），点「连接」时会提示，点同意即可。
+  - 组网组件已经放在 easytier 文件夹里了，不用再下载。
+  - 大家填一样的房间名和房间密码（必填），就会进同一个网络。
+  - 「中继节点」默认是两个社区公益节点（一个在国内、一个在美国），只用来牵线；
+    能打洞成功就直连，不行才走中继。节点挂了可以换，或者自建（见第八节）。
+
+◆ 自己填地址
+  - 已经有 ZeroTier、Tailscale、Radmin、公网 IP 之类的：成员在「房主地址」里填房主在那个网络里的 IP。
+  - 房主要在防火墙里放行 TCP 47800。
+
+
+三、房主（开房的人）
+------------------
+1. 「① 联机」页：填昵称，选联机方式，选「我开房（房主）」，点「连接」。
+2. 「② 整合包」页：勾选要一起玩的模组，可以点「用官方启动器里勾选的」一键带入，
+   顺序不对点「自动排序」，然后点「发布整合包」。
+3. 等朋友连上后，在「房间成员」里看到他们「✔ 已同步」。
+4. 「③ 启动游戏」页：点「启动骑砍2」。
+
+
+四、成员（加入的人）
+------------------
+1. 「① 联机」页：选和房主一样的联机方式，选「我加入（成员）」，填好房主信息，点「连接」。
+2. 连上后助手会自动跳到「② 整合包」页，列出要下载的模组，点「一键同步」。
+   - 被替换的旧文件会挪到 游戏目录\CalradiaLink_backup\时间\ 下，随时能找回。
+3. 「③ 启动游戏」页：点「启动骑砍2」。
+
+
+五、加新模组
+-----------
+- 成员：先把模组装到自己的 Modules 里，再点「把我的模组提交给房主…」。
+- 房主：在「成员提交的模组」里选中，点「接受并发布」，所有人都会收到同步提示。
+- 房主自己加：装到 Modules → 回助手勾上 → 发布整合包。
+- 创意工坊模组和 Coop 属于「各自安装」：房主勾上发布后，助手只核对大家的版本，不互相转发文件。
+  成员那边会用红字提示「要自己装」，双击那一行能打开创意工坊页面（Coop 则弹出安装选项）。
+
+
+六、不在线也能同步：整合包文件
+---------------------------
+- 「导出整合包文件…」生成一个 .calpack，发网盘 / QQ / 微信 / Telegram 都行。
+- 对方「导入整合包文件…」就装好了。
+- 别把别人做的模组公开分享，只私下给朋友用。
+
+
+七、用 Bannerlord Coop 一起玩（推荐）
+----------------------------------
+Coop 由 Bannerlord-Coop-Team 开发，免费；它的许可证不允许别人转发，所以每个人自己装，助手帮你装、帮你对版本。
+  GitHub 项目：https://github.com/Bannerlord-Coop-Team/BannerlordCoop
+  下载页：    https://github.com/Bannerlord-Coop-Team/BannerlordCoop/releases
+  创意工坊：  https://steamcommunity.com/sharedfiles/filedetails/?id=3770450698
+
+1. 装 Coop（每个人都要）：
+   「整合包」页或「启动游戏」页点「获取 / 更新 Coop…」，二选一：
+   - 从官方发布页下载安装：助手从 GitHub 官方下载最新正式版（约 13 MB），核对 SHA256 后装进 Modules\Coop，
+     旧版先备份。GitHub 慢的话会自动改用 Coop 团队自己的下载地址。
+   - 创意工坊订阅：打开 Steam 页面点「订阅」，Steam 自动下载和更新。
+   大家用同一种来源最省心；两种都装了会有两份，助手会提醒你删掉一份。
+2. 房主：「整合包」页点「Coop 联机模式」→「发布整合包」。
+   这会只勾官方模块和 Coop（Coop 官方建议不开其他模组，改玩法的模组很容易让大家的游戏对不上）。
+   原来的模组还在 Modules 里，只是不勾，以后可以再勾回来。
+3. 成员：连上房主后点「检查更新」，助手会核对 Coop 版本，不一致会提示你更新。
+4. 大家在「启动游戏」页顶上点「Coop 联机」，再点「启动骑砍2」。
+   - 「Coop 联机 / 单机模组」是一键切换：切到 Coop 前，助手会记住你官方启动器里原来的勾选，
+     点「单机模组」原样恢复（顺序和开关都一样），模组文件一个都不删。
+   - 还没装 Coop 时点「Coop 联机」，会先问你装不装，装好自动切过去。
+   - 切换改的是官方启动器的设置，所以 Steam 里直接点「开始游戏」也是当前这一套。
+   - 切换前要关掉骑砍2和官方启动器（官方启动器关掉时会把它自己的勾选写回去，会把切换盖掉）。
+   - 在 Coop 模式下别读带模组的旧存档；单机模式下也别读 Coop 存档。
+5. 进游戏后：
+   - 房主：主菜单选「沙盒」（Sandbox）新建角色，别选「战役」（Campaign）。
+     Coop 只能用沙盒存档开房，战役存档不会出现在「Host Co-op Sandbox」的列表里。
+     怎么分辨：沙盒开局直接出现在大地图上；如果先进了训练场、身边有哥哥，就是选成了战役，回主菜单重开。
+     进大地图后存档 → 回主菜单点「Host Co-op Sandbox」→ 选这个存档 →
+     Steam Lobbies 选「Friends Only」→ 可设密码 → Host。服务器会开一个单独的窗口，大家玩完再关。
+   - 成员：主菜单「Join Co-op Sandbox」→ 在「Steam Lobbies」里找房主；
+     找不到的话，用内置组网的就点「Direct」，地址填 10.126.126.1（不用映射端口）。
+   - 存档旁边同名的 .json 记录了每个人的角色和进度，备份或拷存档时要和 .sav 一起拷（Steam 云只同步 .sav）。
+6. 注意：
+   - 所有人的游戏版本、Coop 版本必须一样。
+   - 官方的「快速模式」（FastMode）必须关掉；「生育与衰老」可开可关；战帆 DLC 要么都开要么都不开，存档建好后不能改。
+   - 想当「小兵往上爬」：新开一个白手起家的角色，带几个人加入房主的军团一起打仗，攒声望，以后自立家族、当封臣。
+   - Coop 还在早期版本，遇到问题可以去它的 Discord 或 GitHub 反馈（带上游戏日志）。
+7. 角色存在哪、下次怎么接着玩：
+   - 所有人的角色都存在房主电脑上：存档（.sav）旁边同名的 .json 按 Steam 账号记录每个人对应哪个角色。
+     朋友的电脑上不存联机进度。
+   - 下次房主用最新的那个存档开房，朋友用同一个 Steam 账号加入，就直接回到自己的角色；换了 Steam 账号会被当成新人，重新建角色。
+   - 房主结束前一定要存一次档（Esc → 保存），确认存档旁边有同名的 .json；备份或换人当房主时，.sav 和 .json 要一起拷。
+   - 房主不开服务器，别人就进不去这个世界。
+8. 角色死了怎么办：
+   - 原版里打仗被打倒一般只会受伤或被俘，被俘后可以逃跑或被赎回，和单机一样。
+   - 如果角色真的死了（比如开了「生育与衰老」后老死），Coop 会像单机一样让他从家族里选继承人接着玩；
+     家族里没人能继承的话，下次加入会重新建一个新角色。（这是按 Coop 的代码说明写的，还没实测过）
+
+其他联机模组（Bannerlord Together 等）：用 Steam 邀请最省事；用内置组网时也可以直连 10.126.126.1。
+「启动游戏」页勾选「同时写入官方启动器的模组设置」后，从 Steam 邀请直接进游戏也是这套模组。
+
+
+七之二、Coop 界面中英对照
+----------------------
+游戏本身选「简体中文」就是中文；只有 Coop 自己加的界面是英文（它的许可证不允许别人改它的文件，所以没法直接汉化）。
+助手「启动游戏」页的「Coop 中英对照」按钮也能打开这份对照表。
+
+【主菜单 / 开房】
+  Host Co-op Sandbox
+      → 开房（只能选「沙盒」存档，战役存档不显示）
+  Join Co-op Sandbox
+      → 加入别人的房间
+  Public / Friends Only / None
+      → 所有人可见 / 只有 Steam 好友可见 / 不公开（只能 Steam 邀请或直连）
+  Server Password / Password
+      → 房间密码（区分大小写）
+  Host
+      → 开房
+  Hosting Coop Server
+      → 正在开服务器（会多出一个低分辨率的服务器窗口，玩的时候别关）
+  Waiting for the server to load the campaign save...
+      → 等服务器加载存档
+  Stop Waiting
+      → 不等了（取消开房）
+  A hosted co-op server is still running
+      → 之前开的服务器还开着：先关掉那个服务器窗口
+  The standalone server remains open until you close it.
+      → 服务器窗口要你自己关
+  Only the host can pause or change the game speed on this server.
+      → 只有房主能暂停、调时间速度
+
+【加入】
+  Steam Lobbies
+      → Steam 大厅（房间列表）
+  Direct / Direct Connection / Server Address
+      → 直连 / 服务器地址（只填地址，不用填端口）
+  Compatible / Incompatible (i)
+      → 版本一致 / 版本不一致（鼠标放上去能看双方版本）
+  This server requires a password.
+      → 这个房间要密码
+  Connecting to Coop Server / Contacting the server...
+      → 正在连接服务器
+  Contacting the host through Steam...
+      → 正在通过 Steam 联系房主
+  Joining Coop Campaign
+      → 正在加入联机战役
+  Sending your character to the host...
+      → 正在把你新建的角色发给房主
+  Waiting for host save data... / Loading host save data...
+      → 正在接收 / 加载房主的存档
+  Catching up to the host...
+      → 正在追上房主的进度
+  Registering player control...
+      → 正在登记你的角色
+
+【报错】
+  The server password is incorrect.
+      → 密码错了（密码留空也会报这个）
+  Incompatible co-op mod build ... Update the co-op mod on both sides.
+      → 双方 Coop 版本不一样：都点「获取 / 更新 Coop…」
+  Wrong game version detected
+      → 双方游戏版本不一样
+  Timed out waiting for the server to validate the connection.
+      → 等服务器验证超时，多半是 Coop 版本不一样
+  Could not reach the co-op host through Steam...
+      → 通过 Steam 连不上房主：确认房主的服务器窗口还开着
+  Connection rejected by server
+      → 被服务器拒绝（版本、模组或密码不对）
+  DLC is not supported. Please disable the following module(s)
+      → 把它列出的模块关掉
+  ...the module ... is required / Wrong version of module / Server does not support module
+      → 双方模组不一致：都在助手里点「Coop 联机」
+  You have been Disconnected
+      → 你掉线了
+  Rejoin the campaign to continue.
+      → 重新加入就能接着玩
+  Players cannot join this server. Close it, free the port and start it
+      → 端口被占用：关掉服务器窗口，重新开房
+
+【游戏里】
+  Offline
+      → 离线（这个玩家现在不在线）
+
+八、连不上怎么办
+--------------
+- 看「① 联机」页的状态和「日志」页。点「连接详情」能看到是直连还是走中继、延迟多少。
+- Steam P2P 连不上：确认双方 Steam 都在线、不是离线模式；成员填的是房主的 Steam ID（不是自己的）；
+  房主先点「连接」，成员再连。
+- 点「Host Co-op Sandbox」后存档列表是空的：你的存档都是「战役」存档。回主菜单选「沙盒」新开一档，存档后就能选了。
+- Coop 加入时报「Incompatible co-op mod build」或「Wrong game version」：版本不一致，大家都点「获取 / 更新 Coop…」，
+  并在 Steam 里把游戏切到同一版本；报「DLC is not supported」或「module ... is required」：按第七节第 6 条把模块开关对齐。
+- 内置组网晚高峰慢：可以租一台香港 / 新加坡的小 VPS 当自己的中继：
+    VPS 上运行：easytier-core --network-name mynode --network-secret 随便一个密码
+    然后每个人把「中继节点」改成：tcp://你的VPS公网IP:11010
+  （VPS 防火墙放行 TCP/UDP 11010）
+
+
+九、文件都在哪
+------------
+- 助手设置和整合包清单：助手目录\data\
+- 组网组件：助手目录\easytier\
+- 模组备份：游戏目录\CalradiaLink_backup\
+- 官方启动器设置的备份：文档\Mount and Blade II Bannerlord\Configs\LauncherData.xml.calradialink-original
+
+本工具为朋友间非商业自用。骑砍2 版权归 TaleWorlds，各模组版权归原作者。
+Bannerlord Coop 版权归 Bannerlord Coop 项目，助手不附带、不转发它的任何文件，只从它的官方渠道下载。
+Steam P2P 使用的是你自己游戏目录里的 steam_api64.dll，助手不附带任何 Steam 文件。
+EasyTier 以 LGPL-3.0 协议开源，easytier 文件夹里是官方发布的原版文件（v2.6.4，未修改），
+协议全文和源码地址见 easytier\LICENSE-EasyTier.txt。

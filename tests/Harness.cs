@@ -1,0 +1,782 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using System.Xml.Linq;
+
+namespace CalradiaLink
+{
+    /// <summary>
+    /// 本机自测：用假的游戏目录模拟「房主」和「成员」，跑一遍发布 → 同步 → 提交 → 导出/导入。
+    /// 只读真实游戏目录，不会改动它。
+    /// 用法：Harness.exe 测试根目录 真实游戏目录
+    /// </summary>
+    static class Harness
+    {
+        static int failures;
+        static void Check(bool ok, string what)
+        {
+            Console.WriteLine((ok ? "  [通过] " : "  [失败] ") + what);
+            if (!ok) failures++;
+        }
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            startPrint = RealLauncherFingerprint();
+            string root = args[0];
+            string realGame = args[1];
+            Log.Line += s => Console.WriteLine("    " + s);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => { failures++; Console.WriteLine("  [失败] 界面异常：" + e.Exception); };
+            if (args.Length > 2 && args[2] == "--ui-only") return UiShots(root);
+            if (args.Length > 2 && args[2] == "--steam") return SteamCheck(root, realGame);
+            if (args.Length > 2 && args[2] == "--easytier-live") return EasyTierLive(root);
+            if (args.Length > 2 && args[2] == "--install-coop") return InstallCoopReal(realGame);
+            if (args.Length > 2 && args[2] == "--switch-coop") return SwitchCoopReal(realGame);
+            if (args.Length > 2 && args[2] == "--download-easytier")
+            {
+                AppPaths.AppDir = root;
+                EasyTier.Download("", s => Console.WriteLine("  " + s), null);
+                foreach (var f in Directory.GetFiles(Path.Combine(root, "easytier"), "*", SearchOption.AllDirectories))
+                    Console.WriteLine($"  {f.Substring(root.Length)}  {new FileInfo(f).Length}");
+                return 0;
+            }
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            Directory.CreateDirectory(root);
+
+            // ---------------------------------------------------------------
+            Console.WriteLine("== 1. 识别真实游戏（只读）");
+            var auto = GameLocator.Locate(null);
+            Check(auto != null, "自动找到游戏：" + auto?.Dir + " " + auto?.Describe());
+            var real = GameLocator.Locate(realGame);
+            var realIdx = ModuleScanner.Scan(real);
+            Console.WriteLine($"  共 {realIdx.All.Count} 个模块：" + string.Join("、", realIdx.All.Select(m => m.Id + (m.Official ? "(官方)" : ""))));
+            var launcher = LauncherData.SingleData(LauncherData.DefaultPath());
+            var sel = launcher.Where(x => x.Selected).Select(x => x.Id).ToList();
+            Console.WriteLine("  官方启动器勾选：" + string.Join(" > ", sel));
+            var warns = new List<string>();
+            var sorted = LoadOrder.Sort(sel, realIdx, sel, warns);
+            Console.WriteLine("  排序结果：" + string.Join(" > ", sorted));
+            foreach (var w in warns) Console.WriteLine("  提醒：" + w);
+            int I(string id) => sorted.FindIndex(x => ModuleIndex.Eq(x, id));
+            Check(I("Bannerlord.Harmony") == 0, "Harmony 排第一");
+            Check(I("Native") < I("SandBoxCore") && I("SandBoxCore") < I("Sandbox"), "官方模块顺序 Native < SandBoxCore < Sandbox");
+            if (I("Bannerlord.Diplomacy") >= 0)
+                Check(I("Bannerlord.Diplomacy") > I("Bannerlord.ButterLib") && I("Bannerlord.Diplomacy") > I("StoryMode"), "Diplomacy 在它的依赖之后");
+            // 打乱顺序再排，结果应满足依赖
+            var shuffled = sel.AsEnumerable().Reverse().ToList();
+            var sorted2 = LoadOrder.Sort(shuffled, realIdx, null, null);
+            Check(sorted2.FindIndex(x => ModuleIndex.Eq(x, "Native")) < sorted2.FindIndex(x => ModuleIndex.Eq(x, "Sandbox")), "倒序输入也能排出 Native 在 Sandbox 前");
+
+            // ---------------------------------------------------------------
+            Console.WriteLine("== 2. 准备假的房主 / 成员游戏目录");
+            string[] officials = { "Native", "SandBoxCore", "Sandbox", "StoryMode", "CustomBattle" };
+            string[] mods = { "Bannerlord.Harmony", "Bannerlord.ButterLib", "Bannerlord.UIExtenderEx", "Bannerlord.MBOptionScreen", "Bannerlord.Diplomacy", "FeastMod", "UnlimitedRecruitCN" };
+            string hostDir = Path.Combine(root, "host"), memberDir = Path.Combine(root, "member"), thirdDir = Path.Combine(root, "third");
+            foreach (var d in new[] { hostDir, memberDir, thirdDir }) MakeFakeGame(d, real, officials);
+            foreach (var m in mods)
+            {
+                var mi = realIdx.Find(m);
+                if (mi == null) { Console.WriteLine("  （本机没有 " + m + "，跳过）"); continue; }
+                PathUtil.CopyDir(mi.Dir, Path.Combine(hostDir, "Modules", Path.GetFileName(mi.Dir)));
+            }
+            // 成员：Harmony 有一个文件被改了 + 多一个文件；FeastMod 文件夹里是别的模组
+            var hm = realIdx.Find("Bannerlord.Harmony");
+            string memberHarmony = Path.Combine(memberDir, "Modules", Path.GetFileName(hm.Dir));
+            PathUtil.CopyDir(hm.Dir, memberHarmony);
+            string firstDll = Directory.GetFiles(memberHarmony, "*.dll", SearchOption.AllDirectories).First();
+            File.AppendAllText(firstDll, "tampered");
+            File.WriteAllText(Path.Combine(memberHarmony, "extra-file.txt"), "should be removed");
+            Directory.CreateDirectory(Path.Combine(memberDir, "Modules", "FeastMod"));
+            File.WriteAllText(Path.Combine(memberDir, "Modules", "FeastMod", "SubModule.xml"),
+                "<Module><Name value=\"Other\"/><Id value=\"SomethingElse\"/><Version value=\"v0\"/></Module>");
+
+            var host = GameLocator.Locate(hostDir);
+            var hostIdx = ModuleScanner.Scan(host);
+            Check(host.Version == real.Version, "假房主目录版本 = " + host.Version);
+            var hostCache = new HashCache(Path.Combine(root, "host-hash.json"));
+
+            // ---------------------------------------------------------------
+            Console.WriteLine("== 3. 房主发布整合包");
+            var want = new List<string>(mods) { "Native", "SandBoxCore", "Sandbox", "StoryMode", "CustomBattle" };
+            want = want.Where(x => hostIdx.Find(x) != null).ToList();
+            var order = LoadOrder.Sort(want, hostIdx, sel, null);
+            var pack = PackBuilder.Build("测试整合包", "房主小明", 1, host, hostIdx, order, hostCache, null, null);
+            Console.WriteLine("  " + pack.Summary());
+            Console.WriteLine("  加载顺序：" + string.Join(" > ", pack.LoadOrder));
+            Check(pack.Mods.Count == mods.Count(m => hostIdx.Find(m) != null), "整合包里第三方模组数量对");
+            Check(pack.Official.Count == 5, "整合包记录了 5 个官方模块");
+            string packJson = Json.Serialize(pack, true);
+            var pack2 = Json.Deserialize<Modpack>(packJson);
+            Check(pack2.ContentHash() == pack.ContentHash(), "清单 JSON 序列化往返一致");
+            // 再发布一次（没变化）哈希应相同
+            var packAgain = PackBuilder.Build("测试整合包", "房主小明", 2, host, hostIdx, order, hostCache, pack, null);
+            Check(packAgain.ContentHash() == pack.ContentHash(), "内容没变时哈希不变（用于判断「不用重新发布」）");
+
+            // ---------------------------------------------------------------
+            Console.WriteLine("== 4. 同步服务 + 成员同步");
+            string pending = Path.Combine(root, "pending");
+            var server = new SyncServer
+            {
+                RoomKey = "k1", PendingDir = pending, GetPack = () => pack,
+                ResolveModDir = id => hostIdx.Find(id)?.Dir,
+                GetHostInfo = () => new HostInfo { Nick = "房主小明", GameVersion = host.Version, HasPack = true, PackRevision = pack.Revision, PackHash = pack.ContentHash() },
+                GetSelf = () => new MemberInfo { Nick = "房主小明", IsHost = true },
+            };
+            server.Start(47811);
+            try
+            {
+                var bad = new SyncClient("127.0.0.1:47811", "wrong");
+                string err = null;
+                try { bad.Manifest(); } catch (Exception ex) { err = ex.Message; }
+                Check(err != null && err.Contains("密码"), "密码不对会被拒绝：" + err);
+
+                var client = new SyncClient("127.0.0.1:47811", "k1");
+                var hello = client.Hello(new MemberInfo { Nick = "新加坡阿杰", GameVersion = host.Version, LatencyMs = 42 });
+                Check(hello.Members.Count == 2 && hello.Members.Any(m => m.Nick == "新加坡阿杰"), "成员签到后能看到 2 个人");
+
+                var member = GameLocator.Locate(memberDir);
+                var memberIdx = ModuleScanner.Scan(member);
+                var memberCache = new HashCache(Path.Combine(root, "member-hash.json"));
+                var remote = client.Manifest();
+                Check(remote.ContentHash() == pack.ContentHash(), "成员拿到的清单和房主一致");
+                var plan = Installer.Plan(remote, member, memberIdx, memberCache);
+                foreach (var mp in plan.Mods) Console.WriteLine($"    {mp.Mod.Id}: {mp.StateText} {(mp.Note ?? "")}");
+                Check(plan.Mods.First(m => m.Mod.Id == "Bannerlord.Harmony").State == ModState.Changed, "Harmony 被识别为「需要更新」");
+                Check(plan.Mods.First(m => m.Mod.Id == "Bannerlord.Harmony").Delete.Contains("extra-file.txt"), "多出来的文件会被移走");
+                var feast = plan.Mods.FirstOrDefault(m => m.Mod.Id == "FeastMod");
+                if (feast != null) Check(feast.ReplaceFolder, "同名文件夹里是别的模组时会整体备份");
+                Console.WriteLine($"  需要同步 {plan.NeedCount} 个模组，{Fmt.Size(plan.TotalBytes)}");
+
+                long lastDone = 0, lastTotal = 0;
+                Installer.Apply(plan, member, new HttpFetcher(client), memberCache, s => Console.WriteLine("    " + s), (d, t) => { lastDone = d; lastTotal = t; });
+                Check(lastDone == lastTotal && lastTotal > 0, $"进度走到 100%（{Fmt.Size(lastDone)}）");
+                memberIdx = ModuleScanner.Scan(member);
+                var after = Installer.Plan(remote, member, memberIdx, memberCache);
+                Check(after.NeedCount == 0, "同步后再检查：全部一致");
+                var backups = Directory.GetDirectories(member.BackupRoot);
+                Check(backups.Length == 1, "生成了一份备份：" + backups.FirstOrDefault());
+                var bfiles = Directory.GetFiles(backups[0], "*", SearchOption.AllDirectories).Select(f => f.Substring(backups[0].Length)).ToList();
+                Console.WriteLine("    备份里有：" + string.Join("、", bfiles));
+                Check(bfiles.Any(f => f.EndsWith("extra-file.txt")), "多余文件进了备份");
+                Check(bfiles.Any(f => f.EndsWith(Path.GetFileName(firstDll))), "被改过的 DLL 进了备份");
+                Check(!Directory.Exists(member.StagingRoot) || !Directory.EnumerateFileSystemEntries(member.StagingRoot).Any(), "临时下载目录清理干净");
+                var hostFiles = Directory.GetFiles(hm.Dir, "*", SearchOption.AllDirectories).Length;
+                var memFiles = Directory.GetFiles(memberHarmony, "*", SearchOption.AllDirectories).Length;
+                Check(hostFiles == memFiles, $"Harmony 文件数一致（{hostFiles}）");
+
+                // -----------------------------------------------------------
+                Console.WriteLine("== 4b. 走 P2P 隧道同步（Steam P2P 的同一套代码，用内存通道代替 Steam）");
+                {
+                    string tunDir = Path.Combine(root, "tunnelmember");
+                    MakeFakeGame(tunDir, real, officials);
+                    LoopbackTransport.Pair(76561190000000001UL, 76561190000000002UL, out var tHost, out var tMember);
+                    using (var hostTun = P2PTunnel.StartHost(tHost, 47811))
+                    using (var memTun = P2PTunnel.StartMember(tMember, tHost.MyId))
+                    {
+                        ulong seen = 0;
+                        hostTun.NewPeer += id => seen = id;
+                        var tc = new SyncClient("127.0.0.1:" + memTun.LocalPort, "k1");
+                        var h2 = tc.Hello(new MemberInfo { Nick = "隧道成员", GameVersion = host.Version });
+                        Check(h2.Host.Nick == "房主小明" && h2.Members.Any(m => m.Nick == "隧道成员"), "隧道里签到成功");
+                        Check(seen == tMember.MyId, "房主看到了对方的 Steam ID");
+                        var badT = new SyncClient("127.0.0.1:" + memTun.LocalPort, "wrong");
+                        string e2 = null;
+                        try { badT.Info(); } catch (Exception ex) { e2 = ex.Message; }
+                        Check(e2 != null && e2.Contains("密码"), "隧道里密码不对也会被拒绝");
+                        var tm = GameLocator.Locate(tunDir);
+                        var tIdx = ModuleScanner.Scan(tm);
+                        var tCache = new HashCache(Path.Combine(root, "tunnel-hash.json"));
+                        var tRemote = tc.Manifest();
+                        var tPlan = Installer.Plan(tRemote, tm, tIdx, tCache);
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        Installer.Apply(tPlan, tm, new HttpFetcher(tc), tCache, null, null);
+                        double secs = Math.Max(0.001, sw.Elapsed.TotalSeconds);
+                        Check(Installer.Plan(tRemote, tm, ModuleScanner.Scan(tm), tCache).NeedCount == 0,
+                            $"隧道里下载 {Fmt.Size(tPlan.TotalBytes)} 后全部一致（{secs:0.0} 秒，约 {Fmt.Size((long)(tPlan.TotalBytes / secs))}/s）");
+                        // 并发：同时开 6 个请求
+                        var tasks = Enumerable.Range(0, 6).Select(i => System.Threading.Tasks.Task.Run(() => tc.Info().Nick)).ToArray();
+                        System.Threading.Tasks.Task.WaitAll(tasks);
+                        Check(tasks.All(x => x.Result == "房主小明"), "隧道里 6 个并发请求都正常");
+                        Console.WriteLine($"  隧道统计：房主收 {Fmt.Size(hostTun.BytesIn)} 发 {Fmt.Size(hostTun.BytesOut)}");
+                    }
+                }
+
+                // -----------------------------------------------------------
+                CoopSteps(root, real, officials);
+
+                // -----------------------------------------------------------
+                Console.WriteLine("== 5. 成员提交新模组给房主");
+                string testMod = Path.Combine(memberDir, "Modules", "MyTestMod");
+                Directory.CreateDirectory(Path.Combine(testMod, "bin", "Win64_Shipping_Client"));
+                File.WriteAllText(Path.Combine(testMod, "SubModule.xml"),
+                    "<Module><Name value=\"测试模组\"/><Id value=\"MyTestMod\"/><Version value=\"v1.0\"/><DependedModules><DependedModule Id=\"Native\"/></DependedModules></Module>");
+                File.WriteAllBytes(Path.Combine(testMod, "bin", "Win64_Shipping_Client", "MyTestMod.dll"), new byte[200000]);
+                memberIdx = ModuleScanner.Scan(member);
+                PendingSubmission got = null;
+                server.Submitted += s => got = s;
+                client.Submit(memberIdx.Find("MyTestMod"), "新加坡阿杰", null);
+                Check(got != null && got.Id == "MyTestMod" && got.FileCount == 2, "房主收到提交（2 个文件）");
+                var list = server.ListPending();
+                Check(list.Count == 1, "待确认列表里有 1 个");
+                string installed = Installer.AcceptSubmission(list[0], host, hostIdx);
+                hostIdx = ModuleScanner.Scan(host);
+                Check(hostIdx.Find("MyTestMod") != null, "房主接受后模组装进了 Modules：" + installed);
+                Check(server.ListPending().Count == 0, "待确认列表清空");
+
+                // 坏提交：Id 对不上
+                string fake = Path.Combine(root, "fakesub");
+                Directory.CreateDirectory(fake);
+                File.WriteAllText(Path.Combine(fake, "SubModule.xml"), "<Module><Id value=\"RealId\"/></Module>");
+                err = null;
+                try { client.Submit(new ModuleInfo { Id = "LieId", Name = "x", Dir = fake }, "坏人", null); } catch (Exception ex) { err = ex.Message; }
+                Check(err != null && server.ListPending().Count == 0, "Id 对不上的提交被拒绝：" + err);
+
+                // 房主再发布，带上新模组
+                order = LoadOrder.Sort(order.Concat(new[] { "MyTestMod" }), hostIdx, order, null);
+                pack = PackBuilder.Build("测试整合包", "房主小明", 2, host, hostIdx, order, hostCache, pack, null);
+                remote = client.Manifest();
+                plan = Installer.Plan(remote, member, memberIdx, memberCache);
+                Check(remote.Revision == 2 && plan.NeedCount == 0, "新模组在成员本机已存在，第 2 版无需下载");
+                Check(remote.FindMod("MyTestMod")?.AddedBy == "房主小明", "记录了添加者");
+            }
+            finally { server.Stop(); }
+
+            // ---------------------------------------------------------------
+            Console.WriteLine("== 6. 导出 / 导入整合包文件");
+            string calpack = Path.Combine(root, "test.calpack");
+            Installer.Export(pack, hostIdx, calpack, hostCache, null, null);
+            Check(File.Exists(calpack), $"导出文件 {Fmt.Size(new FileInfo(calpack).Length)}");
+            var third = GameLocator.Locate(thirdDir);
+            var thirdIdx = ModuleScanner.Scan(third);
+            var thirdCache = new HashCache(Path.Combine(root, "third-hash.json"));
+            var imported = ZipFetcher.ReadManifest(calpack);
+            var iplan = Installer.Plan(imported, third, thirdIdx, thirdCache);
+            Check(iplan.NeedCount == pack.Mods.Count, $"新机器需要装 {iplan.NeedCount} 个模组");
+            using (var zf = new ZipFetcher(calpack)) Installer.Apply(iplan, third, zf, thirdCache, null, null);
+            thirdIdx = ModuleScanner.Scan(third);
+            Check(Installer.Plan(imported, third, thirdIdx, thirdCache).NeedCount == 0, "导入后全部一致");
+
+            // ---------------------------------------------------------------
+            Console.WriteLine("== 7. 写官方启动器设置（在副本上测）");
+            string ld = Path.Combine(root, "LauncherData.xml");
+            CopyOwnLauncher(ld);
+            LauncherData.Write(ld, pack.LoadOrder, hostIdx);
+            var back = LauncherData.Read(ld);
+            var selBack = back.Where(x => x.Selected).Select(x => x.Id).ToList();
+            Check(selBack.SequenceEqual(pack.LoadOrder, StringComparer.OrdinalIgnoreCase), "勾选顺序 = 整合包加载顺序");
+            Check(back.Any(x => !x.Selected), "其他模组被取消勾选（保留在列表里）");
+            Check(File.Exists(ld + ".calradialink-original"), "写之前做了备份");
+            Console.WriteLine("  启动参数：" + GameLauncher.Args(pack.LoadOrder));
+            SwitchSteps(root);
+
+            // ---------------------------------------------------------------
+            AppPaths.DataDir = Path.Combine(root, "uidata");
+            Directory.CreateDirectory(AppPaths.DataDir);
+            Json.Save(AppPaths.PackFile, pack);
+            return UiShots(root);
+        }
+
+        /// <summary>真 Steam：初始化、读 ID 和好友、给自己发一个包、断开再连一次。</summary>
+        static int SteamCheck(string root, string realGame)
+        {
+            AppPaths.AppDir = root;
+            var g = GameLocator.Locate(realGame);
+            for (int round = 1; round <= 2; round++)
+            {
+                Console.WriteLine($"== Steam 第 {round} 次初始化");
+                var st = SteamP2PTransport.Start(g.BinDir);
+                Check(st.MyId > 76561197960265728UL, $"拿到 Steam ID：{st.MyId}，名字：{st.MyName}");
+                var fr = st.Friends();
+                Console.WriteLine($"  好友 {fr.Count} 个，在线 {fr.Count(f => !f.Value.EndsWith("（离线）"))} 个");
+                st.Pump();
+                bool sent = st.Send(st.MyId, new byte[] { 1, 2, 3 }, 3);
+                byte[] got = null;
+                for (int i = 0; i < 40 && got == null; i++)
+                {
+                    st.Pump();
+                    if (st.TryReceive(out var from, out var data)) got = data;
+                    else System.Threading.Thread.Sleep(50);
+                }
+                Console.WriteLine($"  给自己发包：发送 {(sent ? "成功" : "失败")}，{(got != null ? "收到了 " + got.Length + " 字节" : "没收到（Steam 不支持自己连自己，正常）")}");
+                Console.WriteLine("  和自己的会话：" + st.SessionText(st.MyId));
+                if (round == 1 && got != null) SteamTunnelTest(st);
+                SteamP2PTransport.Stop();
+                Check(!SteamP2PTransport.IsRunning, "已断开");
+            }
+            Console.WriteLine(failures == 0 ? "全部通过" : $"有 {failures} 项失败");
+            return failures == 0 ? 0 : 1;
+        }
+
+        /// <summary>真 Steam 上跑隧道：成员上传 4 MB，房主回传 SHA256 和 40 MB 数据，两边校验。</summary>
+        static void SteamTunnelTest(SteamP2PTransport st)
+        {
+            Console.WriteLine("  -- 隧道走真实 Steam（自己连自己，通道 8/9）");
+            var srv = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            srv.Start();
+            int port = ((System.Net.IPEndPoint)srv.LocalEndpoint).Port;
+            const int Down = 40 * 1024 * 1024, Up = 4 * 1024 * 1024;
+            var rnd = new Random(1234);
+            var downData = new byte[Down]; rnd.NextBytes(downData);
+            var upData = new byte[Up]; rnd.NextBytes(upData);
+            var serverThread = new System.Threading.Thread(() =>
+            {
+                using (var c = srv.AcceptTcpClient())
+                using (var s = c.GetStream())
+                {
+                    var lenBuf = ReadExact(s, 4);
+                    var body = ReadExact(s, BitConverter.ToInt32(lenBuf, 0));
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    {
+                        var hsh = sha.ComputeHash(body);
+                        s.Write(hsh, 0, hsh.Length);
+                    }
+                    s.Write(downData, 0, downData.Length);
+                }
+            }) { IsBackground = true };
+            serverThread.Start();
+            using (var hostTun = P2PTunnel.StartHost(st.SelfTestView(9, 8), port))
+            using (var memTun = P2PTunnel.StartMember(st.SelfTestView(8, 9), st.MyId))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", memTun.LocalPort))
+                using (var s = c.GetStream())
+                {
+                    s.Write(BitConverter.GetBytes(Up), 0, 4);
+                    s.Write(upData, 0, Up);
+                    var hsh = ReadExact(s, 32);
+                    var down = ReadExact(s, Down);
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                        Check(hsh.SequenceEqual(sha.ComputeHash(upData)), $"上传 {Fmt.Size(Up)} 经 Steam 到达房主，校验一致");
+                    double secs = Math.Max(0.001, sw.Elapsed.TotalSeconds);
+                    Check(down.SequenceEqual(downData), $"下载 {Fmt.Size(Down)} 经 Steam 到达成员，逐字节一致（{secs:0.0} 秒，约 {Fmt.Size((long)((Up + Down) / secs))}/s）");
+                }
+            }
+            srv.Stop();
+        }
+
+        static byte[] ReadExact(System.IO.Stream s, int n)
+        {
+            var b = new byte[n];
+            int off = 0;
+            while (off < n)
+            {
+                int r = s.Read(b, off, n - off);
+                if (r <= 0) throw new System.IO.EndOfStreamException($"只读到 {off}/{n} 字节");
+                off += r;
+            }
+            return b;
+        }
+
+        /// <summary>用助手自己的代码开房主组网（带虚拟网卡），再起一个不建网卡的成员节点，看能不能互相找到。</summary>
+        static int EasyTierLive(string root)
+        {
+            Console.WriteLine("== 内置组网实测（经公共中继）");
+            AppPaths.AppDir = root;
+            AppPaths.DataDir = Path.Combine(root, "data");
+            var et = new EasyTier();
+            Check(et.Installed, "找到组网组件：" + et.CoreExe);
+            string room = "cltest-" + new Random().Next(100000, 999999), secret = Guid.NewGuid().ToString("N");
+            var peers = Settings.DefaultRelays.Split(' ');
+            var logLines = new List<string>();
+            Log.Line += s => { lock (logLines) logLines.Add(s); };
+            et.Start(room, secret, true, "房主小明", 0, peers);
+            var member = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(et.CoreExe,
+                $"--network-name calradia-{room} --network-secret {secret} -i 10.126.126.77 --no-tun --no-listener --hostname member-test --rpc-portal 127.0.0.1:15890 --console-log-level warn " +
+                string.Join(" ", peers.Select(p => "-p " + p)))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
+            member.OutputDataReceived += (s, e) => { };
+            member.ErrorDataReceived += (s, e) => { };
+            member.BeginOutputReadLine();
+            member.BeginErrorReadLine();
+            try
+            {
+                List<Dictionary<string, string>> rows = null;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (sw.Elapsed.TotalSeconds < 60)
+                {
+                    System.Threading.Thread.Sleep(3000);
+                    rows = EasyTier.ParseTable(et.PeersText());
+                    if (rows.Any(r => r.TryGetValue("hostname", out var hn) && hn == "member-test")) break;
+                }
+                foreach (var r in rows ?? new List<Dictionary<string, string>>())
+                {
+                    r.TryGetValue("hostname", out var hn); r.TryGetValue("ipv4", out var ip); r.TryGetValue("cost", out var cost); r.TryGetValue("lat_ms", out var lat);
+                    Console.WriteLine($"    {hn,-28} {ip,-15} {cost,-9} {lat} ms");
+                }
+                var self = rows?.FirstOrDefault(r => r.TryGetValue("cost", out var c) && c == "Local");
+                Check(self != null && self["ipv4"] == EasyTier.HostIp && self["hostname"] == EasyTier.SafeHostnameForTest("房主小明"), "房主拿到虚拟 IP " + EasyTier.HostIp);
+                Check(rows != null && rows.Any(r => r["hostname"] == "member-test" && r["ipv4"] == "10.126.126.77"), $"{sw.Elapsed.TotalSeconds:0} 秒内找到了成员 10.126.126.77");
+                Check(et.Running, "组网进程一直在运行");
+                string all;
+                lock (logLines) all = string.Join("\n", logLines);
+                Check(!all.Contains(secret), "日志里没有出现房间密码");
+            }
+            finally
+            {
+                et.Stop();
+                try { member.Kill(); } catch { }
+            }
+            System.Threading.Thread.Sleep(1500);
+            Check(!et.Running, "断开后组网进程已退出");
+            Console.WriteLine(failures == 0 ? "全部通过" : $"有 {failures} 项失败");
+            return failures == 0 ? 0 : 1;
+        }
+
+        static T FindCtl<T>(Control c, Func<T, bool> pred) where T : Control
+        {
+            if (c is T t && pred(t)) return t;
+            foreach (Control x in c.Controls) { var r = FindCtl(x, pred); if (r != null) return r; }
+            return null;
+        }
+
+        static void Shot(Form f, string png)
+        {
+            for (int k = 0; k < 5; k++) Application.DoEvents();
+            using (var bmp = new Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(png, ImageFormat.Png);
+                Console.WriteLine("  截图：" + png);
+            }
+        }
+
+        /// <summary>拷一份「你自己的单机勾选」做测试：真实启动器现在是助手切过的（Coop）就拷记住的那份。返回拷的源文件。</summary>
+        static string CopyOwnLauncher(string dest)
+        {
+            string real = LauncherData.DefaultPath();
+            string src = LauncherData.IsHelperState(real) && File.Exists(LauncherData.SinglePath(real)) ? LauncherData.SinglePath(real) : real;
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            File.Copy(src, dest, true);
+            return src;
+        }
+
+        /// <summary>真实启动器设置及助手的附属文件：路径 → 修改时间 + 长度，用来确认测试没碰它们。</summary>
+        static string startPrint;
+        static string RealLauncherFingerprint()
+        {
+            string real = LauncherData.DefaultPath();
+            return string.Join("|", Directory.GetFiles(Path.GetDirectoryName(real), Path.GetFileName(real) + "*").OrderBy(f => f)
+                .Select(f => $"{Path.GetFileName(f)}:{File.GetLastWriteTimeUtc(f).Ticks}:{new FileInfo(f).Length}"));
+        }
+
+        /// <summary>单机 / Coop 一键切换：在你真实启动器设置的副本上测（真文件只读）。</summary>
+        static void SwitchSteps(string root)
+        {
+            Console.WriteLine("== 7b. 单机模组 / Coop 联机 一键切换（在你的启动器设置副本上测）");
+            string realLd = LauncherData.DefaultPath();
+            string dir = Path.Combine(root, "ld-switch");
+            Directory.CreateDirectory(dir);
+            string ld = Path.Combine(dir, "LauncherData.xml");
+            string ownSrc = CopyOwnLauncher(ld);
+            byte[] origBytes = File.ReadAllBytes(ld);
+            var orig = LauncherData.Read(ld);
+            var origSel = orig.Where(x => x.Selected).Select(x => x.Id).ToList();
+            var cg = GameLocator.Locate(Path.Combine(root, "coophost"));
+            var cIdx = ModuleScanner.Scan(cg);
+            var coopOrder = CoopSupport.PresetOrder(cIdx, origSel);
+            bool Same(List<(string Id, bool Selected)> a, List<(string Id, bool Selected)> b) =>
+                a.Count == b.Count && a.Zip(b, (x, y) => ModuleIndex.Eq(x.Id, y.Id) && x.Selected == y.Selected).All(x => x);
+            string Others(string path)
+            {
+                var d = XDocument.Load(path);
+                d.Root.Element("SingleplayerData")?.Element("ModDatas")?.Remove();
+                return d.ToString();
+            }
+
+            Check(!LauncherData.IsHelperState(ld), $"一开始是你自己的勾选（{origSel.Count} 个模块）");
+            Check(LauncherData.RestoreSingle(ld) == -1 && File.ReadAllBytes(ld).SequenceEqual(origBytes), "本来就是单机勾选时「切回单机」什么都不改");
+
+            LauncherData.Write(ld, coopOrder, cIdx);
+            Check(LauncherData.Selected(ld).SequenceEqual(coopOrder, StringComparer.OrdinalIgnoreCase), "切到 Coop：只勾 " + string.Join(" > ", coopOrder));
+            Check(File.Exists(LauncherData.SinglePath(ld)) && Same(LauncherData.Read(LauncherData.SinglePath(ld)), orig), "切之前记住了你原来的勾选");
+            Check(LauncherData.IsHelperState(ld) && Same(LauncherData.SingleData(ld), orig), "切到 Coop 后，单机列表仍是你原来的勾选");
+            Check(Others(ld) == Others(ownSrc), "官方启动器的其他设置没动");
+
+            LauncherData.Write(ld, coopOrder, cIdx);
+            Check(Same(LauncherData.Read(LauncherData.SinglePath(ld)), orig), "再启动一次 Coop 不会把记住的单机勾选盖掉");
+
+            int n = LauncherData.RestoreSingle(ld);
+            var back = LauncherData.Read(ld);
+            Check(n == origSel.Count && Same(back.Take(orig.Count).ToList(), orig), $"切回单机：{n} 个模块原样恢复，顺序和开关都一样");
+            Check(back.Skip(orig.Count).All(x => !x.Selected), "后来新加的模块（Coop）留在列表里但不勾：" + string.Join("、", back.Skip(orig.Count).Select(x => x.Id)));
+            Check(Others(ld) == Others(ownSrc), "切回后官方启动器的其他设置也没动");
+            var head = File.ReadAllBytes(ld).Take(3).ToArray();
+            Check(head.SequenceEqual(origBytes.Take(3)), "文件编码（BOM）保持原样");
+            Check(!LauncherData.IsHelperState(ld) && !File.Exists(LauncherData.WrittenPath(ld)), "切回后识别为你自己的勾选");
+
+            // 切到 Coop 后，你又在官方启动器里手动改了勾选：以你改的为准
+            LauncherData.Write(ld, coopOrder, cIdx);
+            var doc = XDocument.Load(ld);
+            var native = doc.Descendants("UserModData").First(e => ModuleIndex.Eq(e.Element("Id")?.Value, "Coop"));
+            native.Element("IsSelected").Value = "false";
+            doc.Save(ld);
+            var manual = LauncherData.Read(ld);
+            Check(!LauncherData.IsHelperState(ld) && Same(LauncherData.SingleData(ld), manual), "你在官方启动器里手动改过，就按你改的算");
+            Check(LauncherData.RestoreSingle(ld) == -1, "手动改过的勾选不会被「切回单机」覆盖");
+            LauncherData.Write(ld, coopOrder, cIdx);
+            Check(Same(LauncherData.Read(LauncherData.SinglePath(ld)), manual), "下次切 Coop 时记住的是你手动改后的勾选");
+        }
+
+        /// <summary>从 Coop 官方发布页下载并装进真游戏（用户同意后才跑）。</summary>
+        static int InstallCoopReal(string realGame)
+        {
+            var g = GameLocator.Locate(realGame);
+            string ld = LauncherData.DefaultPath();
+            var ldTime = File.GetLastWriteTimeUtc(ld);
+            Console.WriteLine($"游戏：{g.Dir} {g.Version}；骑砍2/启动器在运行：{GameLauncher.IsRunning(g)}");
+            var idx = ModuleScanner.Scan(g);
+            Console.WriteLine("装之前的 Coop：" + (CoopSupport.Copies(idx).Count == 0 ? "没有" : string.Join("、", CoopSupport.Copies(idx).Select(c => c.Version + " " + c.Dir))));
+            string r = CoopSupport.DownloadAndInstall(g, idx, "", s => Console.WriteLine("  " + s), null);
+            Console.WriteLine("结果：" + r);
+            var after = ModuleScanner.Scan(g);
+            foreach (var c in CoopSupport.Copies(after))
+            {
+                var files = Directory.GetFiles(c.Dir, "*", SearchOption.AllDirectories);
+                Console.WriteLine($"  {c.Id} {c.Version} [{c.SourceText}] {c.Dir}  {files.Length} 个文件 {files.Sum(f => new FileInfo(f).Length) / 1048576.0:F1} MB");
+                Console.WriteLine("  依赖：" + string.Join("、", c.RequiredDeps.Select(d => d + (after.Find(d) != null ? "✓" : "✗缺"))));
+                Console.WriteLine("  DLL 仍有下载锁定：" + files.Count(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(f + ":Zone.Identifier")));
+            }
+            Console.WriteLine("暂存目录已清理：" + !Directory.Exists(g.StagingRoot));
+            Console.WriteLine("官方启动器设置没动：" + (File.GetLastWriteTimeUtc(ld) == ldTime && !File.Exists(LauncherData.WrittenPath(ld))));
+            return 0;
+        }
+
+        /// <summary>把真实的官方启动器切到 Coop 联机（和界面上点「Coop 联机」走同一套代码；用户同意后才跑）。</summary>
+        static int SwitchCoopReal(string realGame)
+        {
+            var g = GameLocator.Locate(realGame);
+            if (GameLauncher.IsRunning(g)) { Console.WriteLine("骑砍2或官方启动器开着，没切换"); return 1; }
+            var idx = ModuleScanner.Scan(g);
+            string ld = LauncherData.DefaultPath();
+            var own = LauncherData.SingleData(ld).Where(x => x.Selected && idx.Find(x.Id) != null).Select(x => idx.Find(x.Id).Id).ToList();
+            var order = CoopSupport.PresetOrder(idx, own);
+            Console.WriteLine($"切换前勾选（{own.Count}）：" + string.Join(" > ", own));
+            LauncherData.Write(ld, order, idx);
+            Console.WriteLine("切换后勾选：" + string.Join(" > ", LauncherData.Selected(ld)));
+            Console.WriteLine("记住的单机勾选：" + LauncherData.Read(LauncherData.SinglePath(ld)).Count(x => x.Selected) + " 个模块，文件 " + LauncherData.SinglePath(ld));
+            Console.WriteLine("Coop 检查：" + (CoopSupport.Check(order, idx).Count == 0 ? "没有问题" : string.Join("；", CoopSupport.Check(order, idx))));
+            Console.WriteLine("启动参数：" + GameLauncher.Args(order));
+            return 0;
+        }
+
+        static int UiShots(string root)
+        {
+            Console.WriteLine("== 8. 界面截图");
+            string hostDir = Path.Combine(root, "host");
+            AppPaths.DataDir = Path.Combine(root, "uidata");
+            string realPrint = startPrint ?? RealLauncherFingerprint();
+            string uiLd = Path.Combine(root, "ui-launcher", "LauncherData.xml");
+            CopyOwnLauncher(uiLd);
+            LauncherData.PathOverride = uiLd;
+            if (!Directory.Exists(Path.Combine(hostDir, "Modules", "Coop")))
+                MakeFakeModule(Path.Combine(hostDir, "Modules", "Coop"), "Coop", "v0.1.9");
+            {
+                var hg = GameLocator.Locate(hostDir);
+                var hIdx = ModuleScanner.Scan(hg);
+                var cp = PackBuilder.Build("Coop 联机", "房主小明", 1, hg, hIdx, CoopSupport.PresetOrder(hIdx, null),
+                    new HashCache(Path.Combine(root, "ui-hash.json")), null, null);
+                Directory.CreateDirectory(AppPaths.DataDir);
+                Json.Save(AppPaths.PackFile, cp);
+            }
+            foreach (bool asHost in new[] { true, false })
+            {
+                var st = new Settings { Nick = asHost ? "房主小明" : "新加坡阿杰", IsHost = asHost, RoomName = "卡拉迪亚开黑", RoomSecret = "123456",
+                    ConnMode = asHost ? Settings.ModeEasyTier : Settings.ModeSteam, SteamHost = asHost ? "" : "房主小明 (76561190000000001)" };
+                st.Save();
+                using (var f = new MainForm(new string[0], hostDir))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new Point(-3000, -3000);
+                    f.ShowInTaskbar = false;
+                    f.Show();
+                    Application.DoEvents();
+                    var tabs = FindTabs(f);
+                    for (int t = 0; t < tabs.TabCount; t++)
+                    {
+                        if (!asHost && t > 1) continue;
+                        tabs.SelectedIndex = t;
+                        for (int k = 0; k < 5; k++) Application.DoEvents();
+                        using (var bmp = new Bitmap(f.Width, f.Height))
+                        {
+                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                            string png = Path.Combine(root, $"ui-{(asHost ? "host" : "member")}-tab{t + 1}.png");
+                            bmp.Save(png, ImageFormat.Png);
+                            Console.WriteLine("  截图：" + png);
+                        }
+                    }
+                    if (asHost)
+                    {
+                        // 界面上点一次「单机模组」再点回「Coop 联机」（写的是副本）
+                        tabs.SelectedIndex = 2;
+                        var rbSingle = FindCtl<RadioButton>(f, r => r.Text == "单机模组");
+                        var rbOnline = FindCtl<RadioButton>(f, r => r.Text == "Coop 联机");
+                        Check(rbSingle != null && rbOnline != null, "启动游戏页有「Coop 联机 / 单机模组」切换");
+                        var ownSel = LauncherData.Selected(uiLd);
+                        Check(rbSingle.Checked && !rbOnline.Checked, "第一次打开：启动器里是你自己的勾选，所以显示「单机模组」");
+                        rbOnline.Checked = false; rbOnline.Checked = true;   // 默认就是联机：再点一次，确保写进去
+                        Application.DoEvents();
+                        Check(LauncherData.Selected(uiLd).Any(CoopSupport.IsCoop) && LauncherData.IsHelperState(uiLd), "界面点「Coop 联机」：启动器副本只勾官方模块和 Coop");
+                        Shot(f, Path.Combine(root, "ui-host-tab3-coop.png"));
+                        rbSingle.PerformClick();
+                        Application.DoEvents();
+                        Check(LauncherData.Selected(uiLd).SequenceEqual(ownSel, StringComparer.OrdinalIgnoreCase), $"界面点「单机模组」：恢复成原来的 {ownSel.Count} 个模块");
+                        Shot(f, Path.Combine(root, "ui-host-tab3-single.png"));
+                        FindCtl<Button>(f, x => x.Text == "Coop 中英对照")?.PerformClick();
+                        Application.DoEvents();
+                        var gf = Application.OpenForms.Cast<Form>().FirstOrDefault(x => x.Text == "Coop 界面中英对照");
+                        Check(gf != null && FindCtl<TextBox>(gf, x => x.Text.Contains("Host Co-op Sandbox") && x.Text.Contains("开房")) != null, "「Coop 中英对照」能打开，里面有开房、加入、报错的对照");
+                        if (gf != null) { Shot(gf, Path.Combine(root, "ui-coop-glossary.png")); gf.Close(); }
+                    }
+                    f.Close();
+                }
+            }
+            LauncherData.PathOverride = null;
+            Check(RealLauncherFingerprint() == realPrint, "测试全程没碰你真实的官方启动器设置（和它的备份文件）");
+
+            Console.WriteLine(failures == 0 ? "\n全部通过" : $"\n有 {failures} 项失败");
+            return failures == 0 ? 0 : 1;
+        }
+
+        static TabControl FindTabs(Control c)
+        {
+            if (c is TabControl t) return t;
+            foreach (Control x in c.Controls) { var r = FindTabs(x); if (r != null) return r; }
+            return null;
+        }
+
+        /// <summary>Coop 接入：用假的 Coop 模块测，不碰真游戏，也不下载真的 Coop 安装包。</summary>
+        static void CoopSteps(string root, GameInfo real, string[] officials)
+        {
+            Console.WriteLine("== 4c. Bannerlord Coop 接入（假的 Coop 模块）");
+            string ch = Path.Combine(root, "coophost"), cm = Path.Combine(root, "coopmember");
+            MakeFakeGame(ch, real, officials);
+            MakeFakeGame(cm, real, officials);
+            MakeFakeModule(Path.Combine(ch, "Modules", "Coop"), "Coop", "v0.1.9");
+            MakeFakeModule(Path.Combine(ch, "Modules", "SomeMod"), "SomeMod", "v1.0");
+            var cg = GameLocator.Locate(ch);
+            var cIdx = ModuleScanner.Scan(cg);
+            bool realRunning = GameLauncher.IsRunning(real);
+            Check(!GameLauncher.IsRunning(cg), $"「游戏在运行」只看对应目录（真游戏目录现在{(realRunning ? "开着" : "没开")}，测试目录不受影响）");
+
+            var preset = CoopSupport.PresetOrder(cIdx, new[] { "Native", "SomeMod", "Sandbox" });
+            Console.WriteLine("  Coop 模式加载顺序：" + string.Join(" > ", preset));
+            int ci = preset.FindIndex(CoopSupport.IsCoop);
+            Check(ci >= 0 && CoopSupport.RequiredOfficial.Where(id => cIdx.Find(id) != null).All(id => preset.FindIndex(x => ModuleIndex.Eq(x, id)) < ci),
+                "Coop 排在它依赖的官方模块之后");
+            Check(!preset.Any(x => x == "SomeMod"), "Coop 模式下第三方模组被取消勾选");
+            Check(CoopSupport.Check(preset, cIdx).Count == 0, "只开 Coop 时没有提醒");
+            var w = CoopSupport.Check(preset.Concat(new[] { "SomeMod" }), cIdx);
+            Check(w.Any(x => x.Contains("SomeMod")), "多开第三方模组会提醒：" + w.FirstOrDefault());
+
+            var cHash = new HashCache(Path.Combine(root, "coop-hash.json"));
+            var cpack = PackBuilder.Build("Coop 联机", "房主小明", 1, cg, cIdx, preset, cHash, null, null);
+            var cpm = cpack.FindMod("Coop");
+            Check(cpm != null && cpm.SelfInstall && cpm.Files.Count == 0, "Coop 记成「各自安装」，清单里不带文件");
+
+            var cServer = new SyncServer
+            {
+                RoomKey = "", PendingDir = Path.Combine(root, "coop-pending"), GetPack = () => cpack,
+                ResolveModDir = id => cIdx.Find(id)?.Dir,
+                GetHostInfo = () => new HostInfo { Nick = "房主小明", GameVersion = cg.Version, HasPack = true, PackRevision = 1, PackHash = cpack.ContentHash() },
+                GetSelf = () => new MemberInfo { Nick = "房主小明", IsHost = true },
+            };
+            cServer.Start(47812, loopbackOnly: true);
+            try
+            {
+                var cc = new SyncClient("127.0.0.1:47812", "");
+                var mg = GameLocator.Locate(cm);
+                var mHash = new HashCache(Path.Combine(root, "coopmember-hash.json"));
+                ModPlan CoopPlan(SyncPlan sp) => sp.Mods.First(x => CoopSupport.IsCoop(x.Mod.Id));
+
+                var p1 = Installer.Plan(cc.Manifest(), mg, ModuleScanner.Scan(mg), mHash);
+                Check(p1.NeedCount == 0 && p1.SelfNeeded.Count == 1 && CoopPlan(p1).State == ModState.SelfMissing && !p1.Ready,
+                    "成员没装 Coop：提示自己装，不去房主那里下载");
+                Console.WriteLine("    提示：" + string.Join(" / ", p1.Warnings));
+
+                string err = null;
+                try { cc.Download(cpm, new List<PackFile> { new PackFile { P = "SubModule.xml", S = 1, H = "x" } }, Path.Combine(root, "coop-stage"), null); }
+                catch (Exception ex) { err = ex.Message; }
+                Check(err != null && err.Contains("各自安装"), "房主不转发 Coop：" + err);
+
+                CoopSupport.InstallZip(mg, ModuleScanner.Scan(mg), MakeCoopZip(root, "Coop", "v0.1.8"), null);
+                var p2 = Installer.Plan(cc.Manifest(), mg, ModuleScanner.Scan(mg), mHash);
+                Check(CoopPlan(p2).State == ModState.SelfOutdated && CoopPlan(p2).Note.Contains("v0.1.8"), "装了旧版会提示版本不同：" + CoopPlan(p2).Note);
+
+                CoopSupport.InstallZip(mg, ModuleScanner.Scan(mg), MakeCoopZip(root, "Coop", "v0.1.9"), null);
+                var p3 = Installer.Plan(cc.Manifest(), mg, ModuleScanner.Scan(mg), mHash);
+                Check(p3.Ready && CoopPlan(p3).State == ModState.UpToDate, "装上同版本后就绪");
+                Check(Directory.GetDirectories(mg.BackupRoot).Any(d => Directory.Exists(Path.Combine(d, "Coop_原文件夹"))), "旧版 Coop 先备份了");
+                Check(!Directory.Exists(Path.Combine(mg.StagingRoot, "coop-extract")), "解压用的临时目录清理干净");
+
+                err = null;
+                try { CoopSupport.InstallZip(mg, ModuleScanner.Scan(mg), MakeCoopZip(root, "NotCoop", "v9.9"), null); }
+                catch (Exception ex) { err = ex.Message; }
+                Check(err != null && err.Contains("不是 Coop") && ModuleScanner.Scan(mg).Find("Coop")?.Version == "v0.1.9",
+                    "装错的包被拒绝，已装好的 Coop 没被覆盖");
+
+                err = null;
+                try { cc.Submit(ModuleScanner.Scan(mg).Find("Coop"), "新加坡阿杰", null); }
+                catch (Exception ex) { err = ex.Message; }
+                Check(err != null && err.Contains("各自安装"), "成员不能把 Coop 提交给房主：" + err);
+
+                string cal = Path.Combine(root, "coop.calpack");
+                Installer.Export(cpack, cIdx, cal, cHash, null, null);
+                using (var z = System.IO.Compression.ZipFile.OpenRead(cal))
+                    Check(!z.Entries.Any(e => e.FullName.StartsWith("mods/Coop/")), "导出的整合包文件里没有 Coop 的文件");
+
+                Check(CoopSupport.CompareVersion("v0.1.10", "v0.1.9") > 0 && CoopSupport.SameVersion("v0.1.9", "0.1.9"), "版本号比较正确（v0.1.10 > v0.1.9）");
+            }
+            finally { cServer.Stop(); }
+
+            try
+            {
+                var rel = CoopSupport.QueryLatest();
+                Check(rel.Tag.StartsWith("v") && rel.Sha256?.Length == 64 && rel.Url.EndsWith(".zip"),
+                    $"查到官方最新版 {rel.Tag}：{rel.ZipName} {Fmt.Size(rel.Bytes)}，有 SHA256" + (rel.MirrorUrl != null ? "，有备用下载地址" : "") + "（只读发布信息，没下载安装包）");
+            }
+            catch (Exception ex) { Console.WriteLine("  [跳过] 查不到官方发布信息：" + ex.Message); }
+        }
+
+        static void MakeFakeModule(string dir, string id, string version)
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "bin", "Win64_Shipping_Client"));
+            File.WriteAllText(Path.Combine(dir, "SubModule.xml"),
+                $"<Module><Name value=\"{id} 测试\"/><Id value=\"{id}\"/><Version value=\"{version}\"/><DependedModules>" +
+                "<DependedModule Id=\"Native\"/><DependedModule Id=\"SandBoxCore\"/><DependedModule Id=\"Sandbox\"/></DependedModules></Module>");
+            File.WriteAllBytes(Path.Combine(dir, "bin", "Win64_Shipping_Client", id + ".dll"), new byte[50000]);
+        }
+
+        /// <summary>做一个和官方发布包结构一样的 zip：里面是 Coop/ 文件夹。</summary>
+        static string MakeCoopZip(string root, string id, string version)
+        {
+            string src = Path.Combine(root, "coopzip-src-" + id + version);
+            if (Directory.Exists(src)) Directory.Delete(src, true);
+            MakeFakeModule(Path.Combine(src, "Coop"), id, version);
+            string zip = Path.Combine(root, $"BannerlordCoop-{id}-{version}.zip");
+            if (File.Exists(zip)) File.Delete(zip);
+            System.IO.Compression.ZipFile.CreateFromDirectory(src, zip);
+            return zip;
+        }
+
+        static void MakeFakeGame(string dir, GameInfo real, string[] officials)
+        {
+            string bin = Path.Combine(dir, "bin", "Win64_Shipping_Client");
+            Directory.CreateDirectory(bin);
+            File.Copy(Path.Combine(real.BinDir, "Version.xml"), Path.Combine(bin, "Version.xml"));
+            foreach (var o in officials)
+            {
+                var src = Directory.GetDirectories(real.ModulesDir).FirstOrDefault(d => ModuleIndex.Eq(ModuleScanner.TryRead(d, "local", null)?.Id, o));
+                if (src == null) continue;
+                string dst = Path.Combine(dir, "Modules", Path.GetFileName(src));
+                Directory.CreateDirectory(dst);
+                File.Copy(Path.Combine(src, "SubModule.xml"), Path.Combine(dst, "SubModule.xml"));
+            }
+        }
+    }
+}

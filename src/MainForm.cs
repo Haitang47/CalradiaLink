@@ -1,0 +1,1610 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace CalradiaLink
+{
+    public class MainForm : Form
+    {
+        // ---------- 状态 ----------
+        readonly Settings S;
+        readonly string[] startArgs;
+        readonly string gameDirOverride;
+        GameInfo game;
+        ModuleIndex idx = new ModuleIndex(new List<ModuleInfo>());
+        HashCache cache;
+        Modpack pack;                       // 本机保存的整合包（房主：自己发布的；成员：上次同步到的）
+        List<string> hostOrder = new List<string>();
+        SyncServer server;
+        SyncClient client;
+        readonly EasyTier et = new EasyTier();
+        SteamP2PTransport steam;
+        P2PTunnel tunnel;
+        ulong steamHostId;
+        string hostFieldMode;
+        System.Windows.Forms.Timer presenceTimer;
+        bool connected;
+        int helloBusy;
+        int lastLatency = -1;
+        string lastHostPackHash;
+        HostInfo lastHost;
+        SyncPlan lastPlan;
+        Modpack remotePack;
+        bool busy;
+        bool suppressCheck;
+
+        // ---------- 控件 ----------
+        static readonly Font UiFont = new Font("Microsoft YaHei UI", 9F);
+        static readonly Font BoldFont = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        Label lblGame, lblStatus, lblConn, lblPack, lblPlanWarn, lblProgress, lblLaunchInfo, lblLaunchWarn, lblGameAddr, lblCoopGuide;
+        TextBox txtNick, txtRoom, txtSecret, txtPeers, txtPackName, txtLog;
+        ComboBox cboMode, cboHost;
+        Label lblHostAddr, lblHostHint;
+        Button btnCopySteamId;
+        RadioButton rbHost, rbMember;
+        CheckBox chkWriteLauncher;
+        RadioButton rbPlayOnline, rbPlaySingle;
+        Label lblPlayHint;
+        bool playUiUpdating;
+        Button btnConnect, btnDisconnect, btnEtDownload;
+        ListView lvMembers, lvMods, lvPending, lvPlan;
+        ListBox lstOrder;
+        Panel hostPanel, memberPanel;
+        ProgressBar progress;
+        TabControl tabs;
+        readonly List<Control> busyDisabled = new List<Control>();
+
+        public MainForm(string[] args, string gameDirOverride)
+        {
+            startArgs = args;
+            this.gameDirOverride = gameDirOverride;
+            S = Settings.Load();
+            Text = $"{AppInfo.Name} v{AppInfo.Version}" + (Elevation.IsAdmin() ? "（管理员）" : "");
+            Font = UiFont;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            Size = new Size(1040, 740);
+            MinimumSize = new Size(880, 620);
+            StartPosition = FormStartPosition.CenterScreen;
+            BuildUi();
+            Log.Line += s => UI(() =>
+            {
+                if (txtLog.TextLength > 200000) txtLog.Text = txtLog.Text.Substring(100000);
+                txtLog.AppendText(s + "\r\n");
+            });
+            Load += (s, e) => OnLoaded();
+            FormClosing += (s, e) => { SaveFields(); Disconnect(); cache?.Save(); S.Save(); };
+        }
+
+        // =====================================================================
+        // 界面
+        // =====================================================================
+        void BuildUi()
+        {
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(8, 6, 8, 2) };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            lblGame = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(3, 8, 3, 3) };
+            header.Controls.Add(lblGame, 0, 0);
+            header.Controls.Add(Btn("更改游戏目录…", ChangeGameDir), 1, 0);
+
+            tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
+            tabs.TabPages.Add(BuildConnectTab());
+            tabs.TabPages.Add(BuildPackTab());
+            tabs.TabPages.Add(BuildLaunchTab());
+            tabs.TabPages.Add(BuildLogTab());
+            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 2) RefreshLaunch(); };
+
+            var status = new StatusStrip();
+            var sl = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+            status.Items.Add(sl);
+            lblStatus = new Label(); // 只用来存文字
+            lblStatus.TextChanged += (s, e) => sl.Text = lblStatus.Text;
+
+            Controls.Add(tabs);
+            Controls.Add(header);
+            Controls.Add(status);
+            tabs.BringToFront();
+        }
+
+        TabPage BuildConnectTab()
+        {
+            var page = new TabPage("① 联机") { Padding = new Padding(8) };
+
+            var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Dock = DockStyle.Fill };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+
+            txtNick = Txt();
+            rbHost = new RadioButton { Text = "我开房（房主）", AutoSize = true, Margin = new Padding(3, 6, 12, 3) };
+            rbMember = new RadioButton { Text = "我加入（成员）", AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
+            rbHost.CheckedChanged += (s, e) => UpdateRoleUi();
+            var roleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            roleRow.Controls.Add(rbHost);
+            roleRow.Controls.Add(rbMember);
+
+            txtRoom = Txt();
+            txtSecret = Txt();
+            txtSecret.UseSystemPasswordChar = true;
+            cboMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(3, 4, 12, 4) };
+            cboMode.Items.AddRange(new object[]
+            {
+                "内置组网 EasyTier（虚拟局域网，要管理员权限）",
+                "Steam P2P（走 Steam 网络，不用装、不用管理员）",
+                "自己填地址（已有 VPN 或公网 IP）",
+            });
+            cboMode.SelectedIndexChanged += (s, e) =>
+            {
+                SwapHostField();
+                if (Mode != Settings.ModeSteam && !connected) StopSteam();
+                UpdateRoleUi();
+            };
+            txtPeers = Txt();
+            cboHost = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Dock = DockStyle.Fill, Margin = new Padding(3, 4, 12, 4), MaxDropDownItems = 20 };
+            cboHost.DropDown += (s, e) => FillSteamFriends();
+            lblHostAddr = Lbl("房主地址");
+            lblHostHint = new Label { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(3, 7, 3, 3) };
+
+            grid.Controls.Add(Lbl("昵称"), 0, 0); grid.Controls.Add(txtNick, 1, 0);
+            grid.Controls.Add(Lbl("身份"), 2, 0); grid.Controls.Add(roleRow, 3, 0);
+            grid.Controls.Add(Lbl("房间名"), 0, 1); grid.Controls.Add(txtRoom, 1, 1);
+            grid.Controls.Add(Lbl("房间密码"), 2, 1); grid.Controls.Add(txtSecret, 3, 1);
+            grid.Controls.Add(Lbl("联机方式"), 0, 2); grid.Controls.Add(cboMode, 1, 2);
+            grid.Controls.Add(Lbl("中继节点"), 2, 2); grid.Controls.Add(txtPeers, 3, 2);
+            grid.Controls.Add(lblHostAddr, 0, 3); grid.Controls.Add(cboHost, 1, 3);
+            grid.Controls.Add(lblHostHint, 2, 3); grid.SetColumnSpan(lblHostHint, 2);
+
+            var box = new GroupBox { Text = "房间", Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8) };
+            box.Controls.Add(grid);
+
+            btnConnect = Btn("连接", () => Connect());
+            btnConnect.Font = BoldFont;
+            btnDisconnect = Btn("断开", Disconnect);
+            btnEtDownload = Btn("下载组网组件", () => DownloadEasyTier(null));
+            lblConn = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(12, 8, 3, 3), Text = "未连接" };
+            btnCopySteamId = Btn("复制我的 Steam ID", CopySteamId);
+            var actions = Flow(btnConnect, btnDisconnect, btnEtDownload, btnCopySteamId, Btn("连接详情", ShowPeers), lblConn);
+
+            lblGameAddr = new Label { AutoSize = true, ForeColor = Color.DarkSlateGray, Margin = new Padding(6, 2, 3, 6) };
+
+            lvMembers = MakeList(false, ("昵称", 140), ("地址", 120), ("延迟", 70), ("游戏版本", 110), ("整合包", 200), ("身份", 80));
+            var membersBox = new GroupBox { Text = "房间成员", Dock = DockStyle.Fill, Padding = new Padding(6) };
+            membersBox.Controls.Add(lvMembers);
+
+            page.Controls.Add(VStack((box, 0), (actions, 0), (lblGameAddr, 0), (membersBox, 100)));
+            return page;
+        }
+
+        TabPage BuildPackTab()
+        {
+            var page = new TabPage("② 整合包") { Padding = new Padding(8) };
+            lblPack = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(3, 4, 3, 6), Text = "还没有整合包" };
+
+            // ----- 房主 -----
+            txtPackName = Txt();
+            txtPackName.Width = 180;
+            txtPackName.Dock = DockStyle.None;
+            var hostTools = Flow(Lbl("整合包名称"), txtPackName,
+                Btn("用官方启动器里勾选的", UseLauncherSelection),
+                Btn("上移", () => MoveSelected(-1)), Btn("下移", () => MoveSelected(1)),
+                Btn("自动排序", AutoSort), Btn("Coop 联机模式", CoopPreset), BusyBtn("发布整合包", Publish, true));
+            var hostHint = new Label
+            {
+                AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(6, 0, 3, 4),
+                Text = "勾选要一起玩的模组（官方模块也在里面），顺序就是加载顺序。改完点「发布整合包」，成员那边会自动提示同步。",
+            };
+            lvMods = MakeList(true, ("模组", 230), ("Id", 210), ("版本", 100), ("来源", 80), ("状态", 160));
+            lvMods.ItemChecked += (s, e) => { if (!suppressCheck) SyncHostOrderFromList(); };
+
+            lvPending = MakeList(false, ("提交人", 110), ("模组", 220), ("版本", 100), ("大小", 90), ("时间", 110));
+            var pendingTools = Flow(BusyBtn("接受并发布", AcceptPending, true), BusyBtn("拒绝", RejectPending, false), Btn("刷新", RefreshPending));
+            var pendingBox = new GroupBox { Text = "成员提交的模组（等你确认）", Dock = DockStyle.Fill, Padding = new Padding(6) };
+            pendingBox.Controls.Add(VStack((lvPending, 100), (pendingTools, 0)));
+
+            hostPanel = new Panel { Dock = DockStyle.Fill };
+            hostPanel.Controls.Add(VStack((hostTools, 0), (hostHint, 0), (lvMods, 68), (pendingBox, 32)));
+
+            // ----- 成员 -----
+            var memberTools = Flow(BusyBtn("检查更新", () => CheckPlan(true), false), BusyBtn("一键同步", SyncNow, true),
+                BusyBtn("把我的模组提交给房主…", SubmitMine, false), BusyBtn("获取 / 更新 Coop…", () => GetCoop(null), false));
+            lblPlanWarn = new Label { AutoSize = true, ForeColor = Color.Firebrick, Margin = new Padding(6, 2, 3, 4) };
+            lvPlan = MakeList(false, ("模组", 220), ("房主的版本", 100), ("我的版本", 100), ("状态", 200), ("要下载", 90), ("备注", 260));
+            lvPlan.DoubleClick += (s, e) => OpenSelfInstallPage();
+            memberPanel = new Panel { Dock = DockStyle.Fill };
+            memberPanel.Controls.Add(VStack((memberTools, 0), (lblPlanWarn, 0), (lvPlan, 100)));
+
+            var center = new Panel { Dock = DockStyle.Fill };
+            center.Controls.Add(hostPanel);
+            center.Controls.Add(memberPanel);
+
+            progress = new ProgressBar { Dock = DockStyle.Fill, Maximum = 1000, Height = 18, Margin = new Padding(3, 8, 3, 3) };
+            lblProgress = new Label { AutoSize = true, Margin = new Padding(3, 8, 3, 3) };
+            var bottom = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Dock = DockStyle.Fill };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.Controls.Add(BusyBtn("导出整合包文件…", ExportPack, false), 0, 0);
+            bottom.Controls.Add(BusyBtn("导入整合包文件…", ImportPack, true), 1, 0);
+            bottom.Controls.Add(progress, 2, 0);
+            bottom.Controls.Add(lblProgress, 3, 0);
+
+            page.Controls.Add(VStack((lblPack, 0), (center, 100), (bottom, 0)));
+            return page;
+        }
+
+        TabPage BuildLaunchTab()
+        {
+            var page = new TabPage("③ 启动游戏") { Padding = new Padding(8) };
+            RadioButton PlayBtn(string text, string mode)
+            {
+                var r = new RadioButton
+                {
+                    Text = text, Appearance = Appearance.Button, AutoSize = true, Font = BoldFont, TextAlign = ContentAlignment.MiddleCenter,
+                    Padding = new Padding(14, 4, 14, 4), Margin = new Padding(3), FlatStyle = FlatStyle.Flat, BackColor = SystemColors.Control,
+                };
+                r.FlatAppearance.CheckedBackColor = Color.FromArgb(0, 103, 192);
+                r.FlatAppearance.BorderColor = Color.FromArgb(0, 103, 192);
+                r.CheckedChanged += (s, e) =>
+                {
+                    r.ForeColor = r.Checked ? Color.White : SystemColors.ControlText;
+                    if (r.Checked && !playUiUpdating) SwitchPlayMode(mode);
+                };
+                busyDisabled.Add(r);
+                return r;
+            }
+            rbPlayOnline = PlayBtn("Coop 联机", Settings.PlayOnline);
+            rbPlaySingle = PlayBtn("单机模组", Settings.PlaySingle);
+            lblPlayHint = new Label { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(8, 9, 3, 3) };
+            var playRow = Flow(Lbl("玩法："), rbPlayOnline, rbPlaySingle, lblPlayHint);
+            lblLaunchInfo = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(3, 4, 3, 4) };
+            lblLaunchWarn = new Label { AutoSize = true, ForeColor = Color.Firebrick, Margin = new Padding(3, 2, 3, 6) };
+            lstOrder = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false };
+            chkWriteLauncher = new CheckBox
+            {
+                Text = "同时写入官方启动器的模组设置（从 Steam 邀请直接进游戏时也用这套模组）",
+                AutoSize = true, Margin = new Padding(3, 8, 3, 3),
+            };
+            var launch = BusyBtn("启动骑砍2", Launch, false);
+            launch.Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold);
+            launch.Padding = new Padding(16, 6, 16, 6);
+            var tools = Flow(launch, Btn("解除模组 DLL 锁定", Unblock), Btn("打开模组文件夹", () => OpenFolder(game?.ModulesDir)),
+                Btn("打开备份文件夹", () => OpenFolder(game?.BackupRoot)), BusyBtn("获取 / 更新 Coop…", () => GetCoop(null), false),
+                Btn("Coop 中英对照", ShowCoopGlossary));
+            lblCoopGuide = new Label { AutoSize = true, ForeColor = Color.DarkSlateGray, Margin = new Padding(3, 6, 3, 2), Visible = false };
+            page.Controls.Add(VStack((playRow, 0), (lblLaunchInfo, 0), (lblLaunchWarn, 0), (lstOrder, 100), (lblCoopGuide, 0), (chkWriteLauncher, 0), (tools, 0)));
+            return page;
+        }
+
+        TabPage BuildLogTab()
+        {
+            var page = new TabPage("日志") { Padding = new Padding(8) };
+            txtLog = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = Color.White };
+            page.Controls.Add(txtLog);
+            return page;
+        }
+
+        // ---------- 小工具 ----------
+        static TextBox Txt() => new TextBox { Dock = DockStyle.Fill, Margin = new Padding(3, 4, 12, 4) };
+        static Label Lbl(string t) => new Label { Text = t, AutoSize = true, Margin = new Padding(3, 8, 3, 3) };
+
+        static Button Btn(string text, Action onClick)
+        {
+            var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(3), UseVisualStyleBackColor = true };
+            b.Click += (s, e) => onClick();
+            return b;
+        }
+
+        /// <summary>忙的时候会被禁用的按钮。</summary>
+        Button BusyBtn(string text, Action onClick, bool bold)
+        {
+            var b = Btn(text, onClick);
+            if (bold) b.Font = BoldFont;
+            busyDisabled.Add(b);
+            return b;
+        }
+
+        static FlowLayoutPanel Flow(params Control[] cs)
+        {
+            var f = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(0, 2, 0, 2) };
+            f.Controls.AddRange(cs);
+            return f;
+        }
+
+        static TableLayoutPanel VStack(params (Control c, float percent)[] items)
+        {
+            var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = items.Length };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            foreach (var (c, pct) in items)
+            {
+                t.RowStyles.Add(pct > 0 ? new RowStyle(SizeType.Percent, pct) : new RowStyle(SizeType.AutoSize));
+                c.Dock = DockStyle.Fill;
+                t.Controls.Add(c);
+            }
+            return t;
+        }
+
+        static ListView MakeList(bool checkboxes, params (string, int)[] cols)
+        {
+            var lv = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, CheckBoxes = checkboxes, MultiSelect = false, Dock = DockStyle.Fill };
+            foreach (var (t, w) in cols) lv.Columns.Add(t, w);
+            return lv;
+        }
+
+        void UI(Action a)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { if (InvokeRequired) BeginInvoke(a); else a(); } catch (ObjectDisposedException) { } catch (InvalidOperationException) { }
+        }
+
+        void SetStatus(string s) => UI(() => lblStatus.Text = s);
+
+        void SetProgress(long done, long total)
+        {
+            UI(() =>
+            {
+                if (total <= 0) { progress.Style = ProgressBarStyle.Marquee; lblProgress.Text = ""; return; }
+                progress.Style = ProgressBarStyle.Continuous;
+                progress.Value = (int)Math.Max(0, Math.Min(1000, done * 1000 / total));
+                lblProgress.Text = $"{Fmt.Size(done)} / {Fmt.Size(total)}";
+            });
+        }
+
+        /// <summary>后台执行耗时操作，期间禁用相关按钮，出错弹窗。</summary>
+        void RunBusy(string what, Action work, Action done = null)
+        {
+            if (busy) { MessageBox.Show(this, "还有操作在进行，请稍等。", AppInfo.Name); return; }
+            busy = true;
+            foreach (var c in busyDisabled) c.Enabled = false;
+            SetStatus(what + "…");
+            progress.Style = ProgressBarStyle.Marquee;
+            lblProgress.Text = "";
+            Task.Run(() =>
+            {
+                Exception err = null;
+                try { work(); } catch (Exception ex) { err = ex; }
+                UI(() =>
+                {
+                    busy = false;
+                    foreach (var c in busyDisabled) c.Enabled = true;
+                    progress.Style = ProgressBarStyle.Continuous;
+                    progress.Value = 0;
+                    if (err != null)
+                    {
+                        Log.Error(what + "失败", err);
+                        SetStatus(what + "失败：" + err.Message);
+                        MessageBox.Show(this, what + "失败：\r\n\r\n" + err.Message, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    else
+                    {
+                        lblProgress.Text = "";
+                        done?.Invoke();
+                    }
+                });
+            });
+        }
+
+        // =====================================================================
+        // 启动 / 设置
+        // =====================================================================
+        void OnLoaded()
+        {
+            txtNick.Text = S.Nick;
+            txtRoom.Text = S.RoomName;
+            txtSecret.Text = S.RoomSecret;
+            txtPeers.Text = S.RelayPeers;
+            txtPackName.Text = S.PackName;
+            cboMode.SelectedIndex = S.ConnMode == Settings.ModeSteam ? 1 : S.ConnMode == Settings.ModeManual ? 2 : 0;
+            chkWriteLauncher.Checked = S.WriteLauncherData;
+            rbHost.Checked = S.IsHost;
+            rbMember.Checked = !S.IsHost;
+            Log.Info($"{AppInfo.Name} v{AppInfo.Version} 启动，数据目录：{AppPaths.DataDir}");
+
+            cache = new HashCache(AppPaths.HashCacheFile);
+            pack = Json.Load<Modpack>(AppPaths.PackFile);
+            LoadGame(gameDirOverride ?? S.GameDir);
+            if (game == null)
+            {
+                MessageBox.Show(this, "没自动找到骑砍2的安装目录，请手动选择（就是有 bin 和 Modules 文件夹的那个目录）。", AppInfo.Name);
+                ChangeGameDir();
+            }
+            hostOrder = pack?.LoadOrder?.ToList() ?? LauncherSelection();
+            RefreshHostMods();
+            RefreshPending();
+            RefreshPackLabel();
+            UpdateRoleUi();
+            RefreshLaunch();
+            if (startArgs.Contains("--autoconnect")) BeginInvoke((Action)(() => Connect()));
+        }
+
+        void LoadGame(string dir)
+        {
+            game = GameLocator.Locate(dir);
+            if (game == null) { lblGame.Text = "没找到骑砍2"; return; }
+            idx = ModuleScanner.Scan(game);
+            lblGame.Text = $"骑砍2 {game.Describe()} · {game.Dir} · {idx.All.Count} 个模块";
+            Log.Info($"找到游戏：{game.Dir}，版本 {game.Describe()}，{idx.All.Count} 个模块" + (game.WorkshopDir != null ? "（含创意工坊）" : ""));
+        }
+
+        void Rescan()
+        {
+            if (game == null) return;
+            idx = ModuleScanner.Scan(game);
+            UI(() => lblGame.Text = $"骑砍2 {game.Describe()} · {game.Dir} · {idx.All.Count} 个模块");
+        }
+
+        void ChangeGameDir()
+        {
+            using (var d = new FolderBrowserDialog { Description = "选择骑砍2安装目录（里面有 bin 和 Modules）" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                if (!Directory.Exists(Path.Combine(d.SelectedPath, "Modules")) || !Directory.Exists(Path.Combine(d.SelectedPath, "bin")))
+                {
+                    MessageBox.Show(this, "这个目录里没有 bin 和 Modules，不像骑砍2的安装目录。", AppInfo.Name);
+                    return;
+                }
+                S.GameDir = d.SelectedPath;
+                S.Save();
+                LoadGame(S.GameDir);
+                RefreshHostMods();
+                RefreshLaunch();
+            }
+        }
+
+        void SaveFields()
+        {
+            S.Nick = txtNick.Text.Trim();
+            S.RoomName = txtRoom.Text.Trim();
+            S.RoomSecret = txtSecret.Text;
+            S.RelayPeers = txtPeers.Text.Trim();
+            S.PackName = txtPackName.Text.Trim();
+            StoreHostField();
+            S.ConnMode = Mode;
+            S.UseEasyTier = Mode == Settings.ModeEasyTier;
+            S.WriteLauncherData = chkWriteLauncher.Checked;
+            S.IsHost = rbHost.Checked;
+            S.Save();
+        }
+
+        void UpdateRoleUi()
+        {
+            bool host = rbHost.Checked;
+            hostPanel.Visible = host;
+            memberPanel.Visible = !host;
+            string mode = Mode;
+            bool etMode = mode == Settings.ModeEasyTier, steamMode = mode == Settings.ModeSteam;
+            cboHost.Enabled = !host && !etMode && !connected;
+            txtPeers.Enabled = etMode && !connected;
+            rbHost.Enabled = rbMember.Enabled = !connected;
+            cboMode.Enabled = !connected;
+            btnConnect.Enabled = !connected;
+            btnDisconnect.Enabled = connected;
+            btnEtDownload.Visible = etMode && !et.Installed;
+            btnCopySteamId.Visible = steamMode && host;
+            lblHostAddr.Text = steamMode ? "房主 Steam ID" : "房主地址";
+            if (etMode) lblHostHint.Text = "内置组网不用填，同一房间会自动找到房主";
+            else if (steamMode) lblHostHint.Text = host
+                ? "点「复制我的 Steam ID」发给朋友；房间名和密码可不填"
+                : "点箭头从 Steam 好友里选房主，或粘贴房主的 Steam ID";
+            else lblHostHint.Text = host ? "把你的 IP（VPN 里的或公网的）告诉朋友" : "例：10.0.0.5 或 1.2.3.4:47800（自己的 VPN 或公网 IP）";
+            RefreshPackLabel();
+            UpdateGameAddrHint();
+        }
+
+        // =====================================================================
+        // 联机
+        // =====================================================================
+        void Connect()
+        {
+            SaveFields();
+            if (connected) return;
+            if (game == null) { MessageBox.Show(this, "先选好游戏目录。", AppInfo.Name); return; }
+            if (S.Nick.Length == 0) { MessageBox.Show(this, "填一个昵称。", AppInfo.Name); return; }
+            string mode = S.ConnMode;
+            if (mode == Settings.ModeEasyTier && (S.RoomName.Length == 0 || S.RoomSecret.Length == 0))
+            {
+                MessageBox.Show(this, "填房间名和房间密码。大家填一样的就会进同一个房间。", AppInfo.Name);
+                return;
+            }
+            if (!S.IsHost && mode == Settings.ModeManual && S.ManualHost.Length == 0)
+            {
+                MessageBox.Show(this, "要填房主地址。", AppInfo.Name);
+                return;
+            }
+            ulong hostSteamId = 0;
+            if (!S.IsHost && mode == Settings.ModeSteam)
+            {
+                hostSteamId = SteamP2PTransport.ParseId(S.SteamHost);
+                if (hostSteamId == 0)
+                {
+                    MessageBox.Show(this, "填房主的 Steam ID：点下拉箭头从好友里选，或者让房主点「复制我的 Steam ID」发给你。", AppInfo.Name);
+                    return;
+                }
+            }
+
+            if (mode == Settings.ModeSteam)
+            {
+                try { steam = SteamP2PTransport.Start(game.BinDir); }
+                catch (Exception ex)
+                {
+                    Log.Error("启动 Steam P2P 失败", ex);
+                    MessageBox.Show(this, "启动 Steam P2P 失败：" + ex.Message, AppInfo.Name);
+                    return;
+                }
+                if (!S.IsHost && hostSteamId == steam.MyId)
+                {
+                    MessageBox.Show(this, "这是你自己的 Steam ID。要填房主的。", AppInfo.Name);
+                    StopSteam();
+                    return;
+                }
+            }
+
+            if (mode == Settings.ModeEasyTier)
+            {
+                if (!et.Installed)
+                {
+                    var r = MessageBox.Show(this, "还没有组网组件（EasyTier，开源免费，约 30 MB）。现在从 GitHub 官方发布页下载吗？\r\n\r\n下载不了的话，也可以手动把 easytier-core.exe 等文件放到助手目录下的 easytier 文件夹里。",
+                        AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (r == DialogResult.Yes) DownloadEasyTier(() => Connect());
+                    return;
+                }
+                if (!Elevation.IsAdmin())
+                {
+                    var r = MessageBox.Show(this, "内置组网要创建一块虚拟网卡，需要管理员权限。\r\n点「确定」后会以管理员身份重新打开助手并自动连接。",
+                        AppInfo.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+                    if (r != DialogResult.OK) return;
+                    var args = string.Join(" ", startArgs.Where(a => a != "--autoconnect").Select(a => a.Contains(" ") ? "\"" + a + "\"" : a));
+                    if (Elevation.RelaunchElevated((args + " --autoconnect").Trim())) { Disconnect(); Close(); }
+                    return;
+                }
+                try
+                {
+                    Firewall.EnsureProgramRule("卡拉迪亚联机助手", Process.GetCurrentProcess().MainModule.FileName);
+                    Firewall.EnsureProgramRule("卡拉迪亚联机助手-组网", et.CoreExe);
+                    Firewall.EnsureProgramRule("卡拉迪亚联机助手-骑砍2", Path.Combine(game.BinDir, "Bannerlord.exe"));
+                    foreach (var cm in CoopSupport.Copies(idx))
+                        foreach (var exe in Directory.EnumerateFiles(cm.Dir, "*.exe", SearchOption.AllDirectories))
+                            Firewall.EnsureProgramRule("卡拉迪亚联机助手-Coop-" + Path.GetFileNameWithoutExtension(exe), exe);
+                    var peers = S.RelayPeers.Split(new[] { ' ', ',', '，', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    et.Start(S.RoomName, S.RoomSecret, S.IsHost, S.Nick, S.IpOctet, peers);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("启动组网失败", ex);
+                    MessageBox.Show(this, "启动组网失败：" + ex.Message, AppInfo.Name);
+                    return;
+                }
+            }
+
+            if (S.IsHost)
+            {
+                try
+                {
+                    server = new SyncServer
+                    {
+                        RoomKey = S.RoomKey(),
+                        PendingDir = AppPaths.PendingDir,
+                        GetPack = () => pack,
+                        ResolveModDir = id => idx.Find(id)?.Dir,
+                        GetHostInfo = MakeHostInfo,
+                        GetSelf = () => new MemberInfo
+                        {
+                            Nick = S.Nick, Ip = S.ConnMode == Settings.ModeSteam ? "Steam P2P" : et.MyIp ?? "本机", GameVersion = game.Version, IsHost = true,
+                            PackHash = pack?.ContentHash(), PackRevision = pack?.Revision ?? 0, LatencyMs = 0, LastSeen = "—",
+                        },
+                    };
+                    server.Submitted += s => UI(() =>
+                    {
+                        RefreshPending();
+                        SetStatus($"{s.Nick} 提交了模组 {s.Name}，到「整合包」页确认");
+                    });
+                    server.Start(S.Port, loopbackOnly: mode == Settings.ModeSteam); // Steam 模式只走隧道，不对外开端口
+                    if (mode == Settings.ModeSteam)
+                    {
+                        var st = steam;
+                        tunnel = P2PTunnel.StartHost(st, S.Port);
+                        tunnel.NewPeer += id => Log.Info($"{st.FriendName(id)}（Steam ID {id}）通过 Steam P2P 连进来了");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("启动同步服务失败", ex);
+                    MessageBox.Show(this, $"启动同步服务失败（端口 {S.Port} 可能被占用）：{ex.Message}", AppInfo.Name);
+                    server?.Stop();
+                    server = null;
+                    et.Stop();
+                    StopSteam();
+                    return;
+                }
+                if (pack == null) SetStatus("房间已开好。还没发布整合包：到「整合包」页勾选模组后点「发布整合包」");
+                else SetStatus("房间已开好，等朋友加入");
+            }
+            else
+            {
+                string host;
+                if (mode == Settings.ModeSteam)
+                {
+                    tunnel = P2PTunnel.StartMember(steam, hostSteamId);
+                    steamHostId = hostSteamId;
+                    host = "127.0.0.1:" + tunnel.LocalPort;
+                }
+                else host = mode == Settings.ModeEasyTier ? EasyTier.HostIp + ":" + S.Port : S.ManualHost;
+                client = new SyncClient(host, S.RoomKey());
+                lastHostPackHash = null;
+                SetStatus(mode == Settings.ModeSteam
+                    ? $"正在通过 Steam 连接房主 {steam.FriendName(hostSteamId)}（{hostSteamId}）…"
+                    : "正在连接房主 " + client.BaseUrl + " …");
+            }
+
+            connected = true;
+            presenceTimer = new System.Windows.Forms.Timer { Interval = 4000 };
+            presenceTimer.Tick += (s, e) => PresenceTick();
+            presenceTimer.Start();
+            PresenceTick();
+            UpdateRoleUi();
+        }
+
+        HostInfo MakeHostInfo() => new HostInfo
+        {
+            App = AppInfo.Name, AppVersion = AppInfo.Version, Nick = S.Nick, GameVersion = game?.Version, GameBuild = game?.BuildId,
+            HasPack = pack != null, PackName = pack?.Name, PackRevision = pack?.Revision ?? 0, PackHash = pack?.ContentHash(),
+        };
+
+        void Disconnect()
+        {
+            presenceTimer?.Stop();
+            presenceTimer = null;
+            server?.Stop();
+            server = null;
+            client = null;
+            tunnel?.Dispose();
+            tunnel = null;
+            steamHostId = 0;
+            StopSteam();
+            et.Stop();
+            if (connected) Log.Info("已断开");
+            connected = false;
+            lastHost = null;
+            if (!IsDisposed && IsHandleCreated)
+            {
+                lvMembers.Items.Clear();
+                lblConn.Text = "未连接";
+                lblConn.ForeColor = SystemColors.ControlText;
+                UpdateRoleUi();
+            }
+        }
+
+        void PresenceTick()
+        {
+            if (!connected) return;
+            if (S.IsHost)
+            {
+                if (server == null) return;
+                ShowMembers(server.Members(), MakeHostInfo());
+                bool etDown = S.ConnMode == Settings.ModeEasyTier && !et.Running;
+                lblConn.Text = etDown ? "组网进程退出了，请断开后重连"
+                    : S.ConnMode == Settings.ModeSteam ? $"房间已开 · Steam P2P · 我的 Steam ID {steam?.MyId}"
+                    : $"房间已开 · 我的地址 {(et.MyIp ?? "本机 IP")}:{S.Port}";
+                lblConn.ForeColor = etDown ? Color.Firebrick : Color.ForestGreen;
+                return;
+            }
+            var c = client;
+            if (c == null || Interlocked.Exchange(ref helloBusy, 1) == 1) return;
+            var me = new MemberInfo
+            {
+                Nick = S.Nick, GameVersion = game?.Version, PackHash = pack?.ContentHash(), PackRevision = pack?.Revision ?? 0,
+                AppVersion = AppInfo.Version, LatencyMs = lastLatency,
+            };
+            Task.Run(() =>
+            {
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    var resp = c.Hello(me);
+                    lastLatency = (int)sw.ElapsedMilliseconds;
+                    UI(() =>
+                    {
+                        if (!connected || client != c) return;
+                        lastHost = resp.Host;
+                        ShowMembers(resp.Members, resp.Host);
+                        lblConn.Text = $"已连上房主 {resp.Host.Nick} · 延迟约 {lastLatency} ms" + SteamSuffix();
+                        lblConn.ForeColor = Color.ForestGreen;
+                        if (resp.Host.HasPack && resp.Host.PackHash != lastHostPackHash && !busy)
+                        {
+                            bool first = lastHostPackHash == null;
+                            lastHostPackHash = resp.Host.PackHash;
+                            Log.Info(first ? $"房主的整合包：「{resp.Host.PackName}」第 {resp.Host.PackRevision} 版" : $"房主更新了整合包（第 {resp.Host.PackRevision} 版）");
+                            CheckPlan(false);
+                        }
+                        else if (!resp.Host.HasPack) SetStatus("已连上房主，房主还没发布整合包");
+                    });
+                }
+                catch (Exception ex)
+                {
+                    UI(() =>
+                    {
+                        if (!connected || client != c) return;
+                        lblConn.Text = "正在连房主…（" + ex.Message + "）" + SteamSuffix();
+                        lblConn.ForeColor = Color.DarkOrange;
+                    });
+                }
+                finally { Interlocked.Exchange(ref helloBusy, 0); }
+            });
+        }
+
+        void ShowMembers(List<MemberInfo> members, HostInfo host)
+        {
+            lvMembers.BeginUpdate();
+            lvMembers.Items.Clear();
+            foreach (var m in members ?? new List<MemberInfo>())
+            {
+                string ver = m.GameVersion ?? "?";
+                if (host != null && !string.Equals(m.GameVersion, host.GameVersion, StringComparison.OrdinalIgnoreCase)) ver += " ⚠不一致";
+                string packText;
+                if (m.IsHost) packText = host != null && host.HasPack ? $"第 {host.PackRevision} 版（房主）" : "还没发布";
+                else if (host == null || !host.HasPack) packText = "—";
+                else if (m.PackHash == host.PackHash) packText = "✔ 已同步";
+                else packText = m.PackRevision > 0 ? $"⚠ 还是第 {m.PackRevision} 版，需同步" : "⚠ 未同步";
+                var it = new ListViewItem(new[]
+                {
+                    m.Nick, S.ConnMode == Settings.ModeSteam && (m.Ip == "127.0.0.1" || m.Ip == "::1") ? "Steam P2P" : m.Ip ?? "", m.IsHost ? "—" : (m.LatencyMs >= 0 ? m.LatencyMs + " ms" : "?"), ver, packText, m.IsHost ? "房主" : "成员",
+                });
+                if (ver.Contains("⚠") || packText.Contains("⚠")) it.ForeColor = Color.DarkOrange;
+                lvMembers.Items.Add(it);
+            }
+            lvMembers.EndUpdate();
+        }
+
+        void ShowPeers()
+        {
+            if (S.ConnMode == Settings.ModeSteam) { ShowSteamDetails(); return; }
+            if (S.ConnMode == Settings.ModeManual) { MessageBox.Show(this, "「自己填地址」模式下，连接由你们自己的 VPN 负责，这里没有详情。", AppInfo.Name); return; }
+            if (!et.Running) { MessageBox.Show(this, "内置组网没在运行。先点「连接」。", AppInfo.Name); return; }
+            Task.Run(() =>
+            {
+                string t = et.PeersText() ?? "（没有 easytier-cli.exe，看不了详情）";
+                var rows = EasyTier.ParseTable(t);
+                var summary = string.Join("\r\n", rows.Select(r =>
+                {
+                    r.TryGetValue("ipv4", out var ip); r.TryGetValue("hostname", out var hn);
+                    r.TryGetValue("cost", out var cost); r.TryGetValue("lat_ms", out var lat); r.TryGetValue("tunnel_proto", out var proto);
+                    string how = cost == null ? "" : cost.Equals("Local", StringComparison.OrdinalIgnoreCase) ? "（本机）"
+                        : cost.IndexOf("p2p", StringComparison.OrdinalIgnoreCase) >= 0 || cost == "1" ? "直连" : "走中继";
+                    if (hn != null && hn.StartsWith("PublicServer", StringComparison.OrdinalIgnoreCase)) hn = "中继服务器 " + hn.Substring(12).TrimStart('_');
+                    return $"{hn} {ip}  延迟 {lat} ms  {how} {proto}".Replace("  延迟 - ms", "");
+                }));
+                Log.Info("组网节点：\r\n" + t);
+                UI(() => MessageBox.Show(this, (summary.Length > 0 ? summary : t), "组网详情（完整信息在日志页）"));
+            });
+        }
+
+        // =====================================================================
+        // Steam P2P
+        // =====================================================================
+        string Mode => cboMode.SelectedIndex == 1 ? Settings.ModeSteam : cboMode.SelectedIndex == 2 ? Settings.ModeManual : Settings.ModeEasyTier;
+
+        void StoreHostField()
+        {
+            if (hostFieldMode == Settings.ModeSteam) S.SteamHost = cboHost.Text.Trim();
+            else if (hostFieldMode == Settings.ModeManual) S.ManualHost = cboHost.Text.Trim();
+        }
+
+        /// <summary>「房主地址」一栏在 Steam 模式和手填模式下各存各的。</summary>
+        void SwapHostField()
+        {
+            StoreHostField();
+            hostFieldMode = Mode;
+            cboHost.Items.Clear();
+            cboHost.Text = hostFieldMode == Settings.ModeSteam ? S.SteamHost : hostFieldMode == Settings.ModeManual ? S.ManualHost : "";
+        }
+
+        void FillSteamFriends()
+        {
+            if (Mode != Settings.ModeSteam || game == null || connected) return;
+            try
+            {
+                if (steam == null) steam = SteamP2PTransport.Start(game.BinDir);
+            }
+            catch (Exception ex)
+            {
+                SetStatus(ex.Message);
+                Log.Warn("读取 Steam 好友失败：" + ex.Message);
+                return;
+            }
+            string text = cboHost.Text;
+            var friends = steam.Friends();
+            cboHost.BeginUpdate();
+            cboHost.Items.Clear();
+            foreach (var f in friends) cboHost.Items.Add($"{f.Value} ({f.Key})");
+            cboHost.EndUpdate();
+            cboHost.Text = text;
+            SetStatus($"Steam 好友 {friends.Count} 个（在线的排在前面）");
+        }
+
+        void StopSteam()
+        {
+            if (steam == null) return;
+            tunnel?.Dispose();
+            tunnel = null;
+            SteamP2PTransport.Stop();
+            steam = null;
+        }
+
+        string SteamSuffix()
+        {
+            if (steam == null || steamHostId == 0) return "";
+            try { return " · " + steam.SessionText(steamHostId); } catch { return ""; }
+        }
+
+        void CopySteamId()
+        {
+            if (game == null) return;
+            try
+            {
+                if (steam == null) steam = SteamP2PTransport.Start(game.BinDir);
+                Clipboard.SetText(steam.MyId.ToString());
+                SetStatus($"已复制你的 Steam ID {steam.MyId}，发给朋友，让他们填到「房主 Steam ID」里");
+            }
+            catch (Exception ex) { MessageBox.Show(this, "拿不到 Steam ID：" + ex.Message, AppInfo.Name); }
+        }
+
+        void ShowSteamDetails()
+        {
+            if (steam == null) { MessageBox.Show(this, "Steam P2P 没在运行。先点「连接」。", AppInfo.Name); return; }
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"我：{steam.MyName}（Steam ID {steam.MyId}）");
+            sb.AppendLine("以 Spacewar（AppID 480，Steam 官方的公共测试程序）的身份使用 Steam 网络，所以 Steam 好友会看到你「正在玩 Spacewar」。");
+            sb.AppendLine();
+            var t = tunnel;
+            if (S.IsHost)
+            {
+                var peers = t?.Peers.Keys.ToList() ?? new List<ulong>();
+                if (peers.Count == 0) sb.AppendLine("还没有人通过 Steam 连进来。");
+                foreach (var id in peers) sb.AppendLine($"{steam.FriendName(id)}（{id}）：{steam.SessionText(id)}");
+            }
+            else if (steamHostId != 0)
+                sb.AppendLine($"房主 {steam.FriendName(steamHostId)}（{steamHostId}）：{steam.SessionText(steamHostId)}");
+            if (t != null) sb.AppendLine().AppendLine($"本次收到 {Fmt.Size(Interlocked.Read(ref t.BytesIn))}，发出 {Fmt.Size(Interlocked.Read(ref t.BytesOut))}");
+            Log.Info("Steam P2P 详情：\r\n" + sb);
+            MessageBox.Show(this, sb.ToString(), "连接详情");
+        }
+
+        // =====================================================================
+        // Bannerlord Coop
+        // =====================================================================
+        void UpdateGameAddrHint()
+        {
+            if (lblGameAddr == null || cboMode == null) return;
+            string mode = Mode;
+            if (CoopSupport.InOrder(CurrentOrder()))
+            {
+                lblGameAddr.Text = "进游戏后：房主用 Coop 的「Host Co-op Sandbox」开服，成员「Join Co-op Sandbox」在 Steam 大厅里找房主"
+                    + (mode == Settings.ModeEasyTier ? $"，或 Direct 填 {EasyTier.HostIp}" : mode == Settings.ModeManual ? $"，或 Direct 填房主 IP（UDP {CoopSupport.DirectPort}）" : "")
+                    + "。详细步骤见「启动游戏」页。";
+                return;
+            }
+            if (mode == Settings.ModeEasyTier)
+                lblGameAddr.Text = $"进游戏后：Bannerlord Together 用「Steam 邀请」最省事；要直连就填房主的虚拟 IP {EasyTier.HostIp}（端口 UDP 47770）。";
+            else if (mode == Settings.ModeSteam)
+                lblGameAddr.Text = "进游戏后：Bannerlord Together 用「Steam 邀请」把朋友拉进来（游戏本身也走 Steam 网络）。助手这边只负责同步模组。";
+            else
+                lblGameAddr.Text = "游戏里直连时，填房主在你们 VPN 里的 IP（或公网 IP），端口 UDP 47770。";
+        }
+
+        /// <summary>房主：切到「只开 Coop」的整合包。</summary>
+        void CoopPreset()
+        {
+            if (game == null) return;
+            if (CoopSupport.Copies(idx).Count == 0)
+            {
+                GetCoop(CoopPreset);
+                return;
+            }
+            SyncHostOrderFromList();
+            var third = hostOrder.Where(id => { var m = idx.Find(id); return m != null && !m.Official && !CoopSupport.IsCoop(m.Id); }).ToList();
+            hostOrder = CoopSupport.PresetOrder(idx, hostOrder);
+            RefreshHostMods();
+            if (string.IsNullOrWhiteSpace(txtPackName.Text) || txtPackName.Text.Trim() == new Settings().PackName) txtPackName.Text = "Coop 联机";
+            var coop = CoopSupport.Copies(idx)[0];
+            SetStatus($"已切到 Coop 联机：只勾了官方模块和 Coop {coop.Version}。点「发布整合包」让大家对齐");
+            MessageBox.Show(this,
+                $"已切到 Coop 联机（Coop {coop.Version}，{coop.SourceText}）：只勾了官方模块和 Coop" +
+                (third.Count > 0 ? $"，取消了另外 {third.Count} 个模组（它们还在你的 Modules 里，以后可以再勾回来）" : "") + "。\r\n\r\n" +
+                "接下来：\r\n1. 点「发布整合包」。\r\n2. 朋友连上后，助手会提示他们装同一版本的 Coop（Coop 不允许转发，每人自己装，点一下就行）。\r\n" +
+                "3. 「启动游戏」页有进游戏后怎么开房、加入的步骤。注意新开档要选「沙盒」，别选「战役」（战役存档不能开房）。",
+                AppInfo.Name);
+        }
+
+        /// <summary>获取 / 更新 Coop：从官方发布页下载，或去创意工坊订阅。</summary>
+        void GetCoop(Action then)
+        {
+            if (game == null) return;
+            var copies = CoopSupport.Copies(idx);
+            string now = copies.Count == 0 ? "你还没有装 Coop。" : "你现在有：" + string.Join("、", copies.Select(c => $"{c.Version}（{c.SourceText}）")) + "。";
+            string want = remotePack?.FindMod(CoopSupport.ModuleId)?.Version;
+            if (rbMember.Checked && want != null) now += $"\r\n房主的整合包用的是 {want}。";
+            int choice = Choose("获取 / 更新 Bannerlord Coop",
+                now + "\r\n\r\nCoop 的许可证不允许别人转发，所以每个人自己装（两种都是官方渠道）：\r\n" +
+                "· 从官方发布页下载：助手从 GitHub 下载最新正式版（约 13 MB，校验 SHA256 后装进 Modules\\Coop，旧的先备份）。\r\n" +
+                "· 创意工坊订阅：在 Steam 里订阅，Steam 会自动下载和更新。\r\n\r\n大家用同一种来源最省心，版本必须一致。",
+                "从官方发布页下载安装", "打开创意工坊页面", "取消");
+            if (choice == 1)
+            {
+                OpenUrl(CoopSupport.WorkshopSteamUrl, CoopSupport.WorkshopWebUrl);
+                MessageBox.Show(this, "在 Steam 里点「订阅」，等 Steam 下载完，回助手点「检查更新」（房主点「Coop 联机模式」）。\r\n如果之前用官方下载装过，记得删掉 Modules\\Coop，免得有两份。", AppInfo.Name);
+                return;
+            }
+            if (choice != 0) return;
+            string result = null;
+            RunBusy("安装 Coop", () =>
+            {
+                result = CoopSupport.DownloadAndInstall(game, idx, S.GithubMirror, SetStatus, SetProgress);
+                Rescan();
+            }, () =>
+            {
+                Log.Info(result);
+                SetStatus(result);
+                RefreshHostMods();
+                RefreshLaunch();
+                if (rbMember.Checked && client != null) CheckPlan(true);
+                MessageBox.Show(this, result, AppInfo.Name);
+                then?.Invoke();
+            });
+        }
+
+        void PromptSelfInstall(SyncPlan plan)
+        {
+            var self = plan.SelfNeeded;
+            if (self.Count == 0) return;
+            if (self.Any(x => CoopSupport.IsCoop(x.Mod.Id)))
+            {
+                if (MessageBox.Show(this, "文件都同步好了，还差 Coop 要你自己装（它的许可证不允许房主转发）。现在装吗？", AppInfo.Name, MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    GetCoop(null);
+            }
+            else
+                MessageBox.Show(this, "文件都同步好了，还差这些要你自己在创意工坊订阅（双击整合包页的红色行打开页面）：\r\n" +
+                    string.Join("\r\n", self.Select(x => x.Mod.Name + " " + x.Mod.Version)), AppInfo.Name);
+        }
+
+        void OpenSelfInstallPage()
+        {
+            if (lvPlan.SelectedItems.Count == 0 || !(lvPlan.SelectedItems[0].Tag is ModPlan mp) || !mp.Mod.SelfInstall) return;
+            if (CoopSupport.IsCoop(mp.Mod.Id)) { GetCoop(null); return; }
+            if (!string.IsNullOrEmpty(mp.Mod.WorkshopId))
+                OpenUrl("steam://url/CommunityFilePage/" + mp.Mod.WorkshopId, "https://steamcommunity.com/sharedfiles/filedetails/?id=" + mp.Mod.WorkshopId);
+        }
+
+        void OpenUrl(string primary, string fallback)
+        {
+            try { Process.Start(new ProcessStartInfo(primary) { UseShellExecute = true }); }
+            catch
+            {
+                try { Process.Start(new ProcessStartInfo(fallback) { UseShellExecute = true }); }
+                catch (Exception ex) { MessageBox.Show(this, "打不开链接：" + ex.Message + "\r\n" + fallback, AppInfo.Name); }
+            }
+        }
+
+        /// <summary>带几个按钮的选择框，返回点了第几个（关掉返回 -1）。</summary>
+        Form glossaryForm;
+
+        /// <summary>Coop 界面中英对照：不挡操作的小窗口，可以一直开着。</summary>
+        void ShowCoopGlossary()
+        {
+            if (glossaryForm != null && !glossaryForm.IsDisposed) { glossaryForm.Activate(); return; }
+            var box = new TextBox
+            {
+                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = Color.White,
+                Text = "Coop 自己的界面是英文（游戏本身的中文不受影响）。进游戏看到看不懂的英文，对照这里：\r\n\r\n" + CoopSupport.Glossary,
+            };
+            glossaryForm = new Form
+            {
+                Text = "Coop 界面中英对照", Font = UiFont, Size = new Size(640, 620), StartPosition = FormStartPosition.CenterParent,
+                ShowInTaskbar = true, MinimizeBox = true, MaximizeBox = true, Padding = new Padding(6),
+            };
+            glossaryForm.Controls.Add(box);
+            glossaryForm.Shown += (s, e) => box.Select(0, 0);
+            glossaryForm.Show(this);
+        }
+
+        int Choose(string title, string text, params string[] buttons)
+        {
+            using (var dlg = new Form
+            {
+                Text = title, StartPosition = FormStartPosition.CenterParent, Font = UiFont, MinimizeBox = false, MaximizeBox = false,
+                FormBorderStyle = FormBorderStyle.FixedDialog, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10),
+            })
+            {
+                int picked = -1;
+                var lbl = new Label { Text = text, AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(3, 3, 3, 12) };
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
+                for (int i = 0; i < buttons.Length; i++)
+                {
+                    int k = i;
+                    var b = new Button { Text = buttons[i], AutoSize = true, Padding = new Padding(8, 3, 8, 3), UseVisualStyleBackColor = true };
+                    if (i == 0) b.Font = BoldFont;
+                    b.Click += (s, e) => { picked = k; dlg.Close(); };
+                    row.Controls.Add(b);
+                }
+                var stack = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill };
+                stack.Controls.Add(lbl, 0, 0);
+                stack.Controls.Add(row, 0, 1);
+                dlg.Controls.Add(stack);
+                dlg.ShowDialog(this);
+                return picked;
+            }
+        }
+
+        void DownloadEasyTier(Action then)
+        {
+            RunBusy("下载组网组件", () =>
+                EasyTier.Download(S.GithubMirror, SetStatus, SetProgress),
+                () =>
+                {
+                    UpdateRoleUi();
+                    SetStatus("组网组件已就绪");
+                    then?.Invoke();
+                });
+        }
+
+        // =====================================================================
+        // 整合包（房主）
+        // =====================================================================
+        List<string> LauncherSelection()
+        {
+            var sel = LauncherData.Read(LauncherData.DefaultPath()).Where(x => x.Selected && idx.Find(x.Id) != null).Select(x => idx.Find(x.Id).Id).ToList();
+            if (sel.Count == 0) sel = new List<string> { "Native", "SandBoxCore", "Sandbox", "StoryMode", "CustomBattle" }.Where(x => idx.Find(x) != null).ToList();
+            return sel;
+        }
+
+        void UseLauncherSelection()
+        {
+            hostOrder = LauncherSelection();
+            RefreshHostMods();
+            SetStatus($"已按官方启动器的勾选载入 {hostOrder.Count} 个模块");
+        }
+
+        void RefreshHostMods()
+        {
+            suppressCheck = true;
+            lvMods.BeginUpdate();
+            lvMods.Items.Clear();
+            var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in hostOrder)
+            {
+                var m = idx.Find(id);
+                if (m == null || !shown.Add(m.Id)) continue;
+                lvMods.Items.Add(ModItem(m, true));
+            }
+            foreach (var m in idx.All.OrderBy(x => x.Official ? 0 : 1).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                if (!shown.Add(m.Id)) continue;
+                lvMods.Items.Add(ModItem(m, false));
+            }
+            lvMods.EndUpdate();
+            suppressCheck = false;
+        }
+
+        ListViewItem ModItem(ModuleInfo m, bool check)
+        {
+            string state = "";
+            var pm = pack?.FindMod(m.Id);
+            bool inPack = pack != null && pack.LoadOrder.Any(x => ModuleIndex.Eq(x, m.Id));
+            if (inPack && check) state = "已在整合包里";
+            else if (inPack && !check) state = "将从整合包移除";
+            else if (check) state = "新加入（未发布）";
+            if (check && CoopSupport.IsSelfInstall(m)) state += (state.Length > 0 ? " · " : "") + "成员各自安装";
+            if (idx.FindAll(m.Id).Count > 1) state = "⚠ 本地和创意工坊重复";
+            var it = new ListViewItem(new[] { m.Name, m.Id, m.Version, m.SourceText, state }) { Checked = check, Tag = m };
+            if (m.Official) it.ForeColor = Color.DimGray;
+            return it;
+        }
+
+        void SyncHostOrderFromList()
+        {
+            // 列表控件第一次创建时会对每个已勾选项发事件，那时列表里还有没建好的空项，直接忽略（顺序本来就和 hostOrder 一致）
+            var items = lvMods.Items.Cast<ListViewItem>().ToList();
+            if (items.Any(i => i == null || !(i.Tag is ModuleInfo))) return;
+            hostOrder = items.Where(i => i.Checked).Select(i => ((ModuleInfo)i.Tag).Id).ToList();
+        }
+
+        void MoveSelected(int dir)
+        {
+            if (lvMods.SelectedItems.Count == 0) return;
+            var it = lvMods.SelectedItems[0];
+            int i = it.Index, j = i + dir;
+            if (j < 0 || j >= lvMods.Items.Count) return;
+            suppressCheck = true;
+            lvMods.Items.RemoveAt(i);
+            lvMods.Items.Insert(j, it);
+            suppressCheck = false;
+            it.Selected = true;
+            it.EnsureVisible();
+            SyncHostOrderFromList();
+        }
+
+        void AutoSort()
+        {
+            SyncHostOrderFromList();
+            var warnings = new List<string>();
+            hostOrder = LoadOrder.Sort(hostOrder, idx, hostOrder, warnings);
+            RefreshHostMods();
+            foreach (var w in warnings) Log.Warn(w);
+            SetStatus(warnings.Count == 0 ? "已按依赖关系排好顺序" : $"已排序，有 {warnings.Count} 条提醒（见日志）");
+            if (warnings.Count > 0) MessageBox.Show(this, string.Join("\r\n", warnings), "排序提醒");
+        }
+
+        void Publish()
+        {
+            if (game == null) return;
+            SaveFields();
+            SyncHostOrderFromList();
+            if (!hostOrder.Any(x => ModuleIndex.Eq(x, "Native")))
+            {
+                if (MessageBox.Show(this, "没有勾选官方的 Native 模块，游戏多半进不去。确定要这样发布吗？", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            }
+            var warnings = new List<string>();
+            var order = LoadOrder.Sort(hostOrder, idx, hostOrder, warnings);
+            warnings.AddRange(CoopSupport.Check(order, idx));
+            if (warnings.Count > 0 &&
+                MessageBox.Show(this, "有这些问题：\r\n\r\n" + string.Join("\r\n", warnings) + "\r\n\r\n仍然发布吗？", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes)
+                return;
+            var prev = pack;
+            Modpack built = null;
+            RunBusy("发布整合包", () =>
+            {
+                built = PackBuilder.Build(S.PackName, S.Nick, (prev?.Revision ?? 0) + 1, game, idx, order, cache, prev, SetStatus);
+                if (prev != null && prev.ContentHash() == built.ContentHash() && prev.Name == built.Name)
+                {
+                    built = null;
+                    return;
+                }
+                Json.Save(AppPaths.PackFile, built);
+            }, () =>
+            {
+                if (built == null) { SetStatus("整合包没有变化，不用重新发布"); return; }
+                pack = built;
+                hostOrder = pack.LoadOrder.ToList();
+                RefreshHostMods();
+                RefreshPackLabel();
+                RefreshLaunch();
+                Log.Info("已发布 " + pack.Summary());
+                SetStatus($"已发布第 {pack.Revision} 版，成员会收到同步提示");
+            });
+        }
+
+        void RefreshPackLabel()
+        {
+            if (rbMember.Checked && remotePack != null)
+                lblPack.Text = "房主的整合包：" + remotePack.Summary();
+            else if (pack != null)
+                lblPack.Text = (rbHost.Checked ? "已发布：" : "本机的整合包：") + pack.Summary();
+            else
+                lblPack.Text = rbHost.Checked ? "还没发布整合包" : "还没同步过整合包";
+        }
+
+        List<PendingSubmission> pendingCache = new List<PendingSubmission>();
+
+        void RefreshPending()
+        {
+            var tmp = new SyncServer { PendingDir = AppPaths.PendingDir };
+            pendingCache = tmp.ListPending();
+            lvPending.Items.Clear();
+            foreach (var p in pendingCache)
+                lvPending.Items.Add(new ListViewItem(new[] { p.Nick, p.Name + "（" + p.Id + "）", p.Version, Fmt.Size(p.Size), p.Time }) { Tag = p });
+        }
+
+        void AcceptPending()
+        {
+            if (lvPending.SelectedItems.Count == 0) { MessageBox.Show(this, "先在列表里选一个提交。", AppInfo.Name); return; }
+            var p = (PendingSubmission)lvPending.SelectedItems[0].Tag;
+            var existing = idx.FindAll(p.Id).FirstOrDefault(x => !x.IsWorkshop);
+            string q = $"把 {p.Nick} 提交的「{p.Name}」{p.Version} 装进你的 Modules 并加入整合包？" +
+                       (existing != null ? $"\r\n\r\n你本机已经有 {existing.Name} {existing.Version}，旧的会先备份。" : "");
+            if (MessageBox.Show(this, q, AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            RunBusy("安装提交的模组", () =>
+            {
+                Installer.AcceptSubmission(p, game, idx);
+                Rescan();
+            }, () =>
+            {
+                if (!hostOrder.Any(x => ModuleIndex.Eq(x, p.Id))) hostOrder.Add(p.Id);
+                hostOrder = LoadOrder.Sort(hostOrder, idx, hostOrder, null);
+                RefreshHostMods();
+                RefreshPending();
+                Publish();
+            });
+        }
+
+        void RejectPending()
+        {
+            if (lvPending.SelectedItems.Count == 0) return;
+            var p = (PendingSubmission)lvPending.SelectedItems[0].Tag;
+            if (MessageBox.Show(this, $"删除 {p.Nick} 提交的「{p.Name}」？", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            PathUtil.TryDeleteDir(p.Dir);
+            RefreshPending();
+        }
+
+        // =====================================================================
+        // 整合包（成员）
+        // =====================================================================
+        void CheckPlan(bool userClicked)
+        {
+            var c = client;
+            if (c == null)
+            {
+                if (userClicked) MessageBox.Show(this, "先在「联机」页连上房主。", AppInfo.Name);
+                return;
+            }
+            if (busy) return;
+            SyncPlan plan = null;
+            RunBusy("检查整合包", () =>
+            {
+                var remote = c.Manifest();
+                plan = Installer.Plan(remote, game, idx, cache);
+            }, () =>
+            {
+                ShowPlan(plan);
+                if (plan.NeedCount > 0 && !userClicked)
+                {
+                    tabs.SelectedIndex = 1;
+                    Activate();
+                }
+            });
+        }
+
+        void ShowPlan(SyncPlan plan)
+        {
+            lastPlan = plan;
+            remotePack = plan.Pack;
+            RefreshPackLabel();
+            lvPlan.BeginUpdate();
+            lvPlan.Items.Clear();
+            foreach (var mp in plan.Mods)
+            {
+                var it = new ListViewItem(new[]
+                {
+                    mp.Mod.Name, mp.Mod.Version, mp.Local?.Version ?? "（没有）", mp.StateText,
+                    mp.Download.Count > 0 ? Fmt.Size(mp.DownloadBytes) : "", mp.Note ?? "",
+                });
+                if (mp.NeedsWork) it.ForeColor = Color.DarkOrange;
+                if (mp.State == ModState.SelfMissing || mp.State == ModState.SelfOutdated) it.ForeColor = Color.Firebrick;
+                it.Tag = mp;
+                lvPlan.Items.Add(it);
+            }
+            foreach (var o in plan.Pack.Official)
+            {
+                var m = idx.Find(o.Id);
+                var it = new ListViewItem(new[] { o.Id + "（官方）", o.Version, m?.Version ?? "（没有）", m != null ? "官方模块" : "⚠ 缺少", "", "" }) { ForeColor = Color.DimGray };
+                lvPlan.Items.Add(it);
+            }
+            lvPlan.EndUpdate();
+            lblPlanWarn.Text = string.Join("\r\n", plan.Warnings);
+            var self = plan.SelfNeeded;
+            SetStatus(plan.NeedCount > 0
+                ? $"有 {plan.NeedCount} 个模组要同步（共 {Fmt.Size(plan.TotalBytes)}），点「一键同步」"
+                  + (self.Count > 0 ? $"；另有 {self.Count} 个要自己装（{string.Join("、", self.Select(x => x.Mod.Name))}）" : "")
+                : self.Count > 0
+                    ? $"还差 {self.Count} 个要自己装的模组：{string.Join("、", self.Select(x => x.Mod.Name))}（见红字说明）"
+                    : "整合包和房主一致，可以进游戏了");
+            if (plan.Ready && remotePack != null && (pack == null || pack.ContentHash() != remotePack.ContentHash()))
+            {
+                // 文件已经一致，只是本机还没记录这一版
+                pack = remotePack;
+                Json.Save(AppPaths.PackFile, pack);
+                RefreshLaunch();
+            }
+        }
+
+        void SyncNow()
+        {
+            var c = client;
+            if (c == null) { MessageBox.Show(this, "先在「联机」页连上房主。", AppInfo.Name); return; }
+            SyncPlan plan = null;
+            RunBusy("同步模组", () =>
+            {
+                var remote = c.Manifest();
+                plan = Installer.Plan(remote, game, idx, cache);
+                if (plan.NeedCount > 0)
+                {
+                    Installer.Apply(plan, game, new HttpFetcher(c), cache, SetStatus, SetProgress);
+                    Rescan();
+                    plan = Installer.Plan(remote, game, idx, cache);
+                }
+                if (plan.Ready)
+                {
+                    Json.Save(AppPaths.PackFile, remote);
+                    pack = remote;
+                }
+            }, () =>
+            {
+                ShowPlan(plan);
+                RefreshLaunch();
+                RefreshHostMods();
+                PresenceTick();
+                if (plan.Ready) Log.Info("同步完成：" + plan.Pack.Summary());
+                else if (plan.NeedCount == 0) PromptSelfInstall(plan);
+            });
+        }
+
+        void SubmitMine()
+        {
+            var c = client;
+            if (c == null) { MessageBox.Show(this, "先在「联机」页连上房主。", AppInfo.Name); return; }
+            var candidates = idx.All.Where(m => !m.Official && !CoopSupport.IsSelfInstall(m)).OrderBy(m => m.Name).ToList();
+            if (candidates.Count == 0)
+            {
+                MessageBox.Show(this, "你的 Modules 里没有可以提交的第三方模组。\r\n创意工坊模组和 Coop 不用提交：告诉房主去订阅/安装，房主勾上后发布即可。", AppInfo.Name);
+                return;
+            }
+            using (var dlg = new Form { Text = "提交模组给房主", Size = new Size(620, 460), StartPosition = FormStartPosition.CenterParent, Font = UiFont, MinimizeBox = false, MaximizeBox = false })
+            {
+                var lv = MakeList(false, ("模组", 240), ("Id", 200), ("版本", 100));
+                foreach (var m in candidates)
+                {
+                    bool inRemote = remotePack?.FindMod(m.Id) != null;
+                    lv.Items.Add(new ListViewItem(new[] { m.Name + (inRemote ? "（整合包里已有）" : ""), m.Id, m.Version }) { Tag = m });
+                }
+                var ok = new Button { Text = "提交", DialogResult = DialogResult.OK, AutoSize = true, Padding = new Padding(10, 3, 10, 3) };
+                var hint = new Label { Text = "选一个你本机装好的模组，整个文件夹会发给房主，房主同意后大家都会同步到。\r\n（创意工坊模组和 Coop 不在这里：它们要各自订阅/安装，告诉房主即可。）", AutoSize = true, Margin = new Padding(3, 6, 3, 6) };
+                dlg.Controls.Add(VStack((hint, 0), (lv, 100), (Flow(ok), 0)));
+                dlg.AcceptButton = ok;
+                if (dlg.ShowDialog(this) != DialogResult.OK || lv.SelectedItems.Count == 0) return;
+                var mod = (ModuleInfo)lv.SelectedItems[0].Tag;
+                RunBusy("提交模组 " + mod.Name, () => c.Submit(mod, S.Nick, SetProgress),
+                    () =>
+                    {
+                        SetStatus($"已把 {mod.Name} 提交给房主，等房主确认");
+                        MessageBox.Show(this, $"已提交「{mod.Name}」。房主在「整合包」页点「接受并发布」后，大家都会收到同步提示。", AppInfo.Name);
+                    });
+            }
+        }
+
+        // =====================================================================
+        // 导出 / 导入整合包文件
+        // =====================================================================
+        void ExportPack()
+        {
+            if (pack == null) { MessageBox.Show(this, "还没有整合包（房主先发布，成员先同步）。", AppInfo.Name); return; }
+            using (var d = new SaveFileDialog { Filter = "整合包文件 (*.calpack)|*.calpack", FileName = PathUtil.SafeName(pack.Name) + $"-第{pack.Revision}版.calpack" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string path = d.FileName;
+                var p = pack;
+                RunBusy("导出整合包", () => Installer.Export(p, idx, path, cache, SetStatus, SetProgress),
+                    () =>
+                    {
+                        SetStatus("已导出：" + path);
+                        MessageBox.Show(this, $"已导出到：\r\n{path}\r\n\r\n可以发网盘、QQ/微信文件、GitHub Release，朋友用「导入整合包文件」装上。\r\n注意：别公开分享别人做的模组，私下给朋友用。", AppInfo.Name);
+                    });
+            }
+        }
+
+        void ImportPack()
+        {
+            if (game == null) return;
+            using (var d = new OpenFileDialog { Filter = "整合包文件 (*.calpack)|*.calpack|所有文件|*.*" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string path = d.FileName;
+                Modpack m;
+                SyncPlan plan;
+                try
+                {
+                    m = ZipFetcher.ReadManifest(path);
+                    plan = Installer.Plan(m, game, idx, cache);
+                }
+                catch (Exception ex) { MessageBox.Show(this, "读取失败：" + ex.Message, AppInfo.Name); return; }
+                string q = $"导入 {m.Summary()}\r\n\r\n需要安装/更新 {plan.NeedCount} 个模组（{Fmt.Size(plan.TotalBytes)}）。被替换的旧文件会备份。"
+                           + (plan.Warnings.Count > 0 ? "\r\n\r\n" + string.Join("\r\n", plan.Warnings) : "") + "\r\n\r\n继续吗？";
+                if (MessageBox.Show(this, q, AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                RunBusy("导入整合包", () =>
+                {
+                    using (var zf = new ZipFetcher(path)) Installer.Apply(plan, game, zf, cache, SetStatus, SetProgress);
+                    Rescan();
+                    Json.Save(AppPaths.PackFile, m);
+                    pack = m;
+                }, () =>
+                {
+                    hostOrder = pack.LoadOrder.ToList();
+                    RefreshHostMods();
+                    RefreshPackLabel();
+                    RefreshLaunch();
+                    SetStatus("导入完成：" + m.Summary());
+                    PresenceTick();
+                });
+            }
+        }
+
+        // =====================================================================
+        // 启动游戏
+        // =====================================================================
+        bool PlaySingle => S.PlayMode == Settings.PlaySingle || (string.IsNullOrEmpty(S.PlayMode) && !LauncherLooksOnline());
+
+        /// <summary>还没在助手里切过时，按官方启动器现在的样子显示：勾着 Coop 或是助手写的就算联机，否则算单机。</summary>
+        static bool LauncherLooksOnline()
+        {
+            string p = LauncherData.DefaultPath();
+            return LauncherData.IsHelperState(p) || LauncherData.Selected(p).Any(CoopSupport.IsCoop);
+        }
+        List<string> CurrentOrder() => PlaySingle ? SingleOrder() : OnlineOrder();
+
+        /// <summary>联机：按整合包；还没有整合包但装了 Coop，就是「官方模块 + Coop」。</summary>
+        List<string> OnlineOrder()
+        {
+            if (pack?.LoadOrder != null) return pack.LoadOrder.ToList();
+            if (CoopSupport.Copies(idx).Count > 0) return CoopSupport.PresetOrder(idx, SingleOrder());
+            return LauncherSelection();
+        }
+
+        /// <summary>单机：玩家自己在官方启动器里的勾选（助手改过的话，取之前记住的那份）。</summary>
+        List<string> SingleOrder()
+        {
+            var sel = LauncherData.SingleData(LauncherData.DefaultPath()).Where(x => x.Selected && idx.Find(x.Id) != null).Select(x => idx.Find(x.Id).Id).ToList();
+            if (sel.Count == 0) sel = new List<string> { "Native", "SandBoxCore", "Sandbox", "StoryMode", "CustomBattle" }.Where(x => idx.Find(x) != null).ToList();
+            return sel;
+        }
+
+        /// <summary>联机按钮叫「Coop 联机」：整合包里有 Coop，或者还没有整合包（这时联机就是官方模块 + Coop）。</summary>
+        bool OnlineIsCoop => pack == null || CoopSupport.InOrder(pack.LoadOrder);
+
+        /// <summary>一键切换：改官方启动器的勾选（Steam 里直接点「开始游戏」也生效）。切到联机前会记住单机勾选，切回来时原样恢复。</summary>
+        void SwitchPlayMode(string mode)
+        {
+            if (game == null) { RefreshLaunch(); return; }
+            string path = LauncherData.DefaultPath();
+            if (GameLauncher.IsRunning(game))
+            {
+                MessageBox.Show(this, "先关掉骑砍2和它的官方启动器再切换（官方启动器关掉时会把它自己的勾选写回去，会把切换盖掉）。", AppInfo.Name);
+                RefreshLaunch();
+                return;
+            }
+            string msg;
+            try
+            {
+                if (mode == Settings.PlayOnline)
+                {
+                    var order = OnlineOrder();
+                    bool needCoop = (pack == null && CoopSupport.Copies(idx).Count == 0) || (CoopSupport.InOrder(order) && CoopSupport.Copies(idx).Count == 0);
+                    if (needCoop)
+                    {
+                        RefreshLaunch();
+                        GetCoop(() => { if (CoopSupport.Copies(idx).Count > 0) SwitchPlayMode(Settings.PlayOnline); });
+                        return;
+                    }
+                    var missing = order.Where(id => idx.Find(id) == null).ToList();
+                    if (missing.Count > 0)
+                    {
+                        MessageBox.Show(this, "联机整合包里有这些模组你还没有，先到「整合包」页同步：\r\n" + string.Join("\r\n", missing), AppInfo.Name);
+                        RefreshLaunch();
+                        return;
+                    }
+                    int before = SingleOrder().Count(id => { var m = idx.Find(id); return m != null && !m.Official; });
+                    if (File.Exists(path)) LauncherData.Write(path, order, idx);
+                    string name = CoopSupport.InOrder(order) ? "Coop 联机" : $"联机整合包「{pack?.Name}」";
+                    msg = $"已切到{name}：官方启动器里只勾了 {order.Count} 个模块" +
+                          (before > 0 ? $"，你自己的 {before} 个模组先关掉（已记住，点「单机模组」原样恢复）" : "");
+                }
+                else
+                {
+                    int n = File.Exists(path) ? LauncherData.RestoreSingle(path) : -1;
+                    msg = n >= 0 ? $"已切回单机模组：官方启动器恢复成你原来的勾选（{n} 个模块）" : "已切到单机模组：官方启动器里本来就是你自己的勾选，没有改动";
+                }
+                if (!File.Exists(path)) msg += "（没找到官方启动器的设置文件，只对从助手启动生效）";
+                S.PlayMode = mode;
+                S.Save();
+                Log.Info(msg);
+                SetStatus(msg);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("切换玩法失败", ex);
+                MessageBox.Show(this, "切换失败：" + ex.Message, AppInfo.Name);
+            }
+            RefreshLaunch();
+        }
+
+        void RefreshLaunch()
+        {
+            if (lstOrder == null) return;
+            var order = CurrentOrder();
+            playUiUpdating = true;
+            rbPlayOnline.Text = OnlineIsCoop ? "Coop 联机" : "联机整合包";
+            rbPlayOnline.Checked = !PlaySingle;
+            rbPlaySingle.Checked = PlaySingle;
+            playUiUpdating = false;
+            string ldPath = LauncherData.DefaultPath();
+            bool remembered = LauncherData.IsHelperState(ldPath) && File.Exists(LauncherData.SinglePath(ldPath));
+            lblPlayHint.Text = PlaySingle
+                ? "用你自己在官方启动器里的勾选，不影响联机整合包。"
+                : remembered ? "你的单机模组勾选已记住，点「单机模组」原样恢复。" : "切换会改官方启动器的勾选，Steam 里直接点「开始游戏」也生效。";
+            lstOrder.BeginUpdate();
+            lstOrder.Items.Clear();
+            int i = 1;
+            var warn = new List<string>();
+            foreach (var id in order)
+            {
+                var m = idx.Find(id);
+                lstOrder.Items.Add(m != null ? $"{i++,2}. {m.Name}  ({m.Id} {m.Version}) [{m.SourceText}]" : $"{i++,2}. ✗ 缺少 {id}");
+                if (m == null) warn.Add("缺少模组 " + id);
+            }
+            lstOrder.EndUpdate();
+            lblLaunchInfo.Text = PlaySingle
+                ? $"单机模组：按你自己的勾选加载 {order.Count} 个模块"
+                : pack != null
+                    ? $"联机：按整合包「{pack.Name}」第 {pack.Revision} 版加载 {order.Count} 个模块"
+                    : CoopSupport.InOrder(order)
+                        ? $"联机：还没有整合包，先按「官方模块 + Coop」加载 {order.Count} 个模块"
+                        : $"联机：还没有整合包，按官方启动器里的勾选加载 {order.Count} 个模块";
+            if (!PlaySingle)
+            {
+                if (pack != null && game != null && !string.Equals(pack.GameVersion, game.Version, StringComparison.OrdinalIgnoreCase))
+                    warn.Add($"游戏版本不一致：整合包是 {pack.GameVersion}，你是 {game.Version}");
+                if (rbMember.Checked && lastPlan != null && lastPlan.NeedCount > 0)
+                    warn.Add($"还有 {lastPlan.NeedCount} 个模组没和房主同步");
+                if (rbMember.Checked && lastPlan != null && lastPlan.SelfNeeded.Count > 0)
+                    warn.Add("还要自己装：" + string.Join("、", lastPlan.SelfNeeded.Select(x => x.Mod.Name + " " + x.Mod.Version)));
+                warn.AddRange(CoopSupport.Check(order, idx));
+            }
+            lblLaunchWarn.Text = string.Join("\r\n", warn);
+            bool coop = !PlaySingle && CoopSupport.InOrder(order);
+            lblCoopGuide.Visible = coop;
+            if (coop) lblCoopGuide.Text = CoopSupport.GuideText(S.ConnMode);
+            UpdateGameAddrHint();
+        }
+
+        void Launch()
+        {
+            if (game == null) return;
+            SaveFields();
+            if (GameLauncher.IsRunning(game)) { MessageBox.Show(this, "骑砍2或它的官方启动器已经开着了，先关掉再从助手启动。", AppInfo.Name); return; }
+            var order = CurrentOrder();
+            var missing = order.Where(id => idx.Find(id) == null).ToList();
+            if (missing.Count > 0)
+            {
+                MessageBox.Show(this, "缺少这些模组，先同步：\r\n" + string.Join("\r\n", missing), AppInfo.Name);
+                return;
+            }
+            if (!PlaySingle && pack != null && !string.Equals(pack.GameVersion, game.Version, StringComparison.OrdinalIgnoreCase) &&
+                MessageBox.Show(this, $"整合包是在 {pack.GameVersion} 上发布的，你的游戏是 {game.Version}，联机多半会出问题。仍然启动吗？", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes)
+                return;
+            try
+            {
+                if (chkWriteLauncher.Checked && File.Exists(LauncherData.DefaultPath()))
+                {
+                    if (PlaySingle) LauncherData.RestoreSingle(LauncherData.DefaultPath());
+                    else LauncherData.Write(LauncherData.DefaultPath(), order, idx);
+                }
+                GameLauncher.Launch(game, order);
+                SetStatus("游戏启动中…");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("启动游戏失败", ex);
+                MessageBox.Show(this, "启动游戏失败：" + ex.Message, AppInfo.Name);
+            }
+        }
+
+        void Unblock()
+        {
+            if (game == null) return;
+            int n = GameLauncher.UnblockDlls(game.ModulesDir, game.WorkshopDir);
+            Log.Info($"解除了 {n} 个 DLL 的锁定");
+            MessageBox.Show(this, n > 0 ? $"解除了 {n} 个 DLL 的锁定。" : "没有被锁定的 DLL。", AppInfo.Name);
+        }
+
+        void OpenFolder(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return;
+            Directory.CreateDirectory(dir);
+            Process.Start("explorer.exe", "\"" + dir + "\"");
+        }
+    }
+}

@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace CalradiaLink
+{
+    public class PackFile
+    {
+        public string P { get; set; }  // 相对路径，/ 分隔
+        public long S { get; set; }    // 大小
+        public string H { get; set; }  // sha256
+    }
+
+    public class PackMod
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Version { get; set; }
+        public string Folder { get; set; }
+        public string Source { get; set; }
+        public string WorkshopId { get; set; }
+        public string AddedBy { get; set; }
+        /// <summary>各自安装、房主不转发：创意工坊模组（各自订阅），以及许可证不允许转发的模组（如 Bannerlord Coop）。只比对版本。</summary>
+        public bool SelfInstall { get; set; }
+        public long Size { get; set; }
+        public string Hash { get; set; }
+        public List<PackFile> Files { get; set; } = new List<PackFile>();
+    }
+
+    public class PackOfficial
+    {
+        public string Id { get; set; }
+        public string Version { get; set; }
+    }
+
+    /// <summary>整合包清单：游戏版本 + 加载顺序 + 每个模组的文件列表和哈希。</summary>
+    public class Modpack
+    {
+        public int Format { get; set; } = 1;
+        public string Name { get; set; }
+        public int Revision { get; set; }
+        public string GameVersion { get; set; }
+        public string GameBuild { get; set; }
+        public string PublishedBy { get; set; }
+        public string PublishedAt { get; set; }
+        public List<string> LoadOrder { get; set; } = new List<string>();
+        public List<PackOfficial> Official { get; set; } = new List<PackOfficial>();
+        public List<PackMod> Mods { get; set; } = new List<PackMod>();
+
+        public PackMod FindMod(string id) => Mods.FirstOrDefault(m => ModuleIndex.Eq(m.Id, id));
+        public long ModsSize() => Mods.Sum(m => m.Size);
+        public string ContentHash() => Hashing.Sha256Text(
+            (GameVersion ?? "") + "|" + string.Join("*", LoadOrder) + "|" + string.Join(",", Mods.Select(m => m.Id + ":" + m.Hash)));
+        public string Summary()
+        {
+            int self = Mods.Count(m => m.SelfInstall);
+            return $"「{Name}」第 {Revision} 版 · {Mods.Count} 个模组" + (self > 0 ? $"（{self} 个各自安装）" : "")
+                   + (ModsSize() > 0 ? $" · {Fmt.Size(ModsSize())}" : "") + $" · 游戏 {GameVersion} · {PublishedBy} 发布于 {PublishedAt}";
+        }
+    }
+
+    public static class PackBuilder
+    {
+        static readonly string[] SkipNames = { "desktop.ini", "thumbs.db", ".ds_store" };
+
+        public static Modpack Build(string name, string publisher, int revision, GameInfo g, ModuleIndex idx,
+            IList<string> loadOrder, HashCache cache, Modpack previous, Action<string> status)
+        {
+            var p = new Modpack
+            {
+                Name = string.IsNullOrWhiteSpace(name) ? "我们的整合包" : name.Trim(),
+                Revision = revision,
+                GameVersion = g.Version,
+                GameBuild = g.BuildId,
+                PublishedBy = publisher,
+                PublishedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+            };
+            foreach (var id in loadOrder)
+            {
+                var m = idx.Find(id);
+                if (m == null) throw new InvalidOperationException("本机找不到模组 " + id + "，没法发布");
+                p.LoadOrder.Add(m.Id);
+                if (m.Official) { p.Official.Add(new PackOfficial { Id = m.Id, Version = m.Version }); continue; }
+                status?.Invoke("正在计算 " + m.Name + " 的文件哈希…");
+                var pm = BuildMod(m, cache);
+                pm.AddedBy = previous?.FindMod(m.Id)?.AddedBy ?? publisher;
+                p.Mods.Add(pm);
+            }
+            cache.Save();
+            return p;
+        }
+
+        public static PackMod BuildMod(ModuleInfo m, HashCache cache)
+        {
+            if (CoopSupport.IsSelfInstall(m))
+                return new PackMod
+                {
+                    Id = m.Id, Name = m.Name, Version = m.Version, Folder = m.IsWorkshop ? PathUtil.SafeName(m.Id) : m.Folder,
+                    Source = m.Source, WorkshopId = m.WorkshopId, SelfInstall = true,
+                    Hash = Hashing.Sha256Text("self|" + m.Id + "|" + m.Version),
+                };
+            var files = new List<PackFile>();
+            foreach (var f in Directory.EnumerateFiles(m.Dir, "*", SearchOption.AllDirectories))
+            {
+                string rel = PathUtil.Rel(m.Dir, f);
+                if (SkipNames.Contains(Path.GetFileName(rel).ToLowerInvariant())) continue;
+                files.Add(new PackFile { P = rel, S = new FileInfo(f).Length, H = cache.Get(f) });
+            }
+            files.Sort((a, b) => string.CompareOrdinal(a.P, b.P));
+            return new PackMod
+            {
+                Id = m.Id,
+                Name = m.Name,
+                Version = m.Version,
+                // 创意工坊模组的文件夹名是数字 ID，装到别人的 Modules 里时改用模组 Id 当文件夹名
+                Folder = m.IsWorkshop ? PathUtil.SafeName(m.Id) : m.Folder,
+                Source = m.Source,
+                WorkshopId = m.WorkshopId,
+                Files = files,
+                Size = files.Sum(x => x.S),
+                Hash = ModHash(files),
+            };
+        }
+
+        public static string ModHash(IEnumerable<PackFile> files) =>
+            Hashing.Sha256Text(string.Join("\n", files.Select(f => f.P + "|" + f.S + "|" + f.H)));
+    }
+
+    /// <summary>
+    /// 一次传多个文件的简单流格式：
+    /// "CLB1" + 重复 [int32 路径字节数][路径 UTF-8][int64 大小][数据] + int32 0
+    /// </summary>
+    public static class Bundle
+    {
+        static readonly byte[] Magic = Encoding.ASCII.GetBytes("CLB1");
+
+        public static long ComputeLength(string baseDir, IEnumerable<string> rels)
+        {
+            long n = 4 + 4;
+            foreach (var rel in rels)
+                n += 4 + Encoding.UTF8.GetByteCount(rel) + 8 + new FileInfo(PathUtil.SafeCombine(baseDir, rel)).Length;
+            return n;
+        }
+
+        public static void Write(Stream output, string baseDir, IEnumerable<string> rels, Action<long> progress)
+        {
+            var buf = new byte[1 << 20];
+            long done = 0;
+            output.Write(Magic, 0, 4);
+            foreach (var rel in rels)
+            {
+                string full = PathUtil.SafeCombine(baseDir, rel);
+                byte[] pb = Encoding.UTF8.GetBytes(rel);
+                using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16))
+                {
+                    long len = fs.Length;
+                    WriteInt32(output, pb.Length);
+                    output.Write(pb, 0, pb.Length);
+                    WriteInt64(output, len);
+                    long left = len;
+                    while (left > 0)
+                    {
+                        int r = fs.Read(buf, 0, (int)Math.Min(buf.Length, left));
+                        if (r <= 0) throw new IOException("文件在发送过程中变小了：" + rel);
+                        output.Write(buf, 0, r);
+                        left -= r;
+                        done += r;
+                        progress?.Invoke(done);
+                    }
+                }
+            }
+            WriteInt32(output, 0);
+            output.Flush();
+        }
+
+        /// <summary>读取文件流。targetFor 返回要写到的完整路径（null 表示丢弃）；每个文件写完调用 onFile(相对路径, 大小, sha256)。</summary>
+        public static void Read(Stream input, Func<string, long, string> targetFor, Action<string, long, string> onFile, Action<long> progress)
+        {
+            var buf = new byte[1 << 20];
+            var magic = ReadExact(input, 4);
+            if (!magic.SequenceEqual(Magic)) throw new InvalidDataException("数据格式不对（不是联机助手的文件包）");
+            long done = 0;
+            while (true)
+            {
+                int pl = ReadInt32(input);
+                if (pl == 0) break;
+                if (pl < 0 || pl > 8192) throw new InvalidDataException("文件包损坏");
+                string rel = Encoding.UTF8.GetString(ReadExact(input, pl));
+                long size = ReadInt64(input);
+                if (size < 0) throw new InvalidDataException("文件包损坏");
+                string target = targetFor(rel, size);
+                FileStream fs = null;
+                if (target != null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    fs = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
+                }
+                using (var sha = SHA256.Create())
+                {
+                    try
+                    {
+                        long left = size;
+                        while (left > 0)
+                        {
+                            int r = input.Read(buf, 0, (int)Math.Min(buf.Length, left));
+                            if (r <= 0) throw new EndOfStreamException("连接中断，文件没传完：" + rel);
+                            sha.TransformBlock(buf, 0, r, null, 0);
+                            fs?.Write(buf, 0, r);
+                            left -= r;
+                            done += r;
+                            progress?.Invoke(done);
+                        }
+                        sha.TransformFinalBlock(buf, 0, 0);
+                    }
+                    finally { fs?.Dispose(); }
+                    onFile?.Invoke(rel, size, Hashing.Hex(sha.Hash));
+                }
+            }
+        }
+
+        static void WriteInt32(Stream s, int v) => s.Write(BitConverter.GetBytes(v), 0, 4);
+        static void WriteInt64(Stream s, long v) => s.Write(BitConverter.GetBytes(v), 0, 8);
+        static int ReadInt32(Stream s) => BitConverter.ToInt32(ReadExact(s, 4), 0);
+        static long ReadInt64(Stream s) => BitConverter.ToInt64(ReadExact(s, 8), 0);
+
+        static byte[] ReadExact(Stream s, int n)
+        {
+            var b = new byte[n];
+            int off = 0;
+            while (off < n)
+            {
+                int r = s.Read(b, off, n - off);
+                if (r <= 0) throw new EndOfStreamException("连接中断");
+                off += r;
+            }
+            return b;
+        }
+    }
+}
