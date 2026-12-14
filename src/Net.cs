@@ -43,6 +43,8 @@ namespace CalradiaLink
         public bool CoopHasPassword { get; set; }
         /// <summary>只有设了房间名和房间密码（请求要带房间密钥）时才会发。</summary>
         public string CoopPassword { get; set; }
+        /// <summary>房主助手 exe 的 SHA256：成员从房主那里更新助手时核对用（v0.5.0 起）。</summary>
+        public string AppSha256 { get; set; }
     }
 
     public class HelloResponse
@@ -130,6 +132,8 @@ namespace CalradiaLink
         public Func<Modpack> GetPack { get; set; }
         public Func<string, string> ResolveModDir { get; set; }
         public Func<HostInfo> GetHostInfo { get; set; }
+        /// <summary>房主自己的助手 exe：成员可以直接从房主这里更新助手。</summary>
+        public Func<string> GetAppFile { get; set; }
         public Func<MemberInfo> GetSelf { get; set; }
         public string PendingDir { get; set; }
         public event Action<PendingSubmission> Submitted;
@@ -248,6 +252,20 @@ namespace CalradiaLink
                 case "POST /api/bundle":
                     SendBundle(req, ns);
                     return;
+                case "GET /api/app":
+                    {
+                        string f = GetAppFile?.Invoke();
+                        if (f == null || !File.Exists(f)) throw new HttpError(404, "房主这边拿不到助手程序");
+                        using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        {
+                            string head = $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {fs.Length}\r\nConnection: close\r\n\r\n";
+                            var hb = Encoding.ASCII.GetBytes(head);
+                            ns.Write(hb, 0, hb.Length);
+                            Log.Info($"把助手 v{AppInfo.Version} 发给 {req.RemoteIp}（{Fmt.Size(fs.Length)}）");
+                            fs.CopyTo(ns, 1 << 16);
+                        }
+                        return;
+                    }
                 case "POST /api/submit":
                     ReceiveSubmission(req, ns);
                     return;
@@ -480,6 +498,22 @@ namespace CalradiaLink
         public HostInfo Info() => GetJson<HostInfo>("/api/info", 5000);
         public HelloResponse Hello(MemberInfo me) => PostJson<HelloResponse>("/api/hello", me, 8000);
         public Modpack Manifest() => GetJson<Modpack>("/api/manifest", 30000);
+
+        /// <summary>下载房主的助手 exe（更新自己用）。</summary>
+        public void DownloadApp(string dest, Action<long, long> progress)
+        {
+            var r = Req("GET", "/api/app", 30000);
+            using (var resp = Send(r))
+            using (var src = resp.GetResponseStream())
+            using (var dst = File.Create(dest))
+            {
+                long total = resp.ContentLength, done = 0;
+                var buf = new byte[1 << 16];
+                int n;
+                while ((n = src.Read(buf, 0, buf.Length)) > 0) { dst.Write(buf, 0, n); done += n; progress?.Invoke(done, total); }
+                if (total > 0 && done != total) throw new IOException($"只收到 {done}/{total} 字节");
+            }
+        }
 
         /// <summary>从房主下载一个模组的若干文件到 stagingDir，并逐个校验哈希。</summary>
         public void Download(PackMod mod, List<PackFile> files, string stagingDir, Action<long> progress)

@@ -139,7 +139,9 @@ namespace CalradiaLink
                 RoomKey = "k1", PendingDir = pending, GetPack = () => pack,
                 ResolveModDir = id => hostIdx.Find(id)?.Dir,
                 GetHostInfo = () => new HostInfo { Nick = "房主小明", GameVersion = host.Version, HasPack = true, PackRevision = pack.Revision, PackHash = pack.ContentHash(),
-                    CoopOpen = true, CoopReady = true, CoopSave = "save004", CoopVisibility = "public", CoopHasPassword = true, CoopPassword = "pw 1" },
+                    CoopOpen = true, CoopReady = true, CoopSave = "save004", CoopVisibility = "public", CoopHasPassword = true, CoopPassword = "pw 1",
+                    AppVersion = "9.9.9", AppSha256 = Updater.OwnSha256() },
+                GetAppFile = () => Application.ExecutablePath,
                 GetSelf = () => new MemberInfo { Nick = "房主小明", IsHost = true },
             };
             server.Start(47811);
@@ -155,6 +157,18 @@ namespace CalradiaLink
                 Check(hello.Members.Count == 2 && hello.Members.Any(m => m.Nick == "新加坡阿杰"), "成员签到后能看到 2 个人");
                 Check(hello.Host.CoopOpen && hello.Host.CoopReady && hello.Host.CoopSave == "save004" && hello.Host.CoopPassword == "pw 1",
                     "成员签到时能拿到房主 Coop 服务器的状态（开好了、存档、密码）");
+                {
+                    string tmpApp = Path.Combine(root, "app-from-host.tmp");
+                    client.DownloadApp(tmpApp, null);
+                    Check(Hashing.Sha256File(tmpApp) == hello.Host.AppSha256, "成员能从房主那里下载助手，校验值和房主报的一致");
+                    string bad2 = null;
+                    try { Updater.StageExe(tmpApp, "0000", "9.9.9"); } catch (Exception ex) { bad2 = ex.Message; }
+                    Check(bad2 != null && bad2.Contains("校验"), "校验值不对时不会更新：" + bad2);
+                    File.Delete(tmpApp);
+                    string badErr = null;
+                    try { bad.DownloadApp(Path.Combine(root, "x.tmp"), null); } catch (Exception ex) { badErr = ex.Message; }
+                    Check(badErr != null && badErr.Contains("密码"), "房间密码不对的人拿不到助手程序");
+                }
 
                 var member = GameLocator.Locate(memberDir);
                 var memberIdx = ModuleScanner.Scan(member);
@@ -226,6 +240,7 @@ namespace CalradiaLink
                 // -----------------------------------------------------------
                 CoopSteps(root, real, officials);
                 CoopChannelSteps(root);
+                UpdaterSteps(root);
 
                 // -----------------------------------------------------------
                 Console.WriteLine("== 5. 成员提交新模组给房主");
@@ -640,7 +655,14 @@ namespace CalradiaLink
                         }
                         var hostInfo = new HostInfo { Nick = "房主小明", AppVersion = AppInfo.Version, GameVersion = "v1.5.7", HasPack = true, PackRevision = after.Revision,
                             CoopOpen = true, CoopReady = true, CoopSave = "save004", CoopVisibility = "public", CoopHasPassword = true, CoopPassword = "123" };
-                        f.TestShowHost(hostInfo, plan, before);
+                        f.TestRoutes("[{\"ipv4\":\"10.126.126.1/24\",\"cost\":\"p2p\",\"lat_ms\":\"72.4\"},{\"ipv4\":\"10.126.126.37/24\",\"cost\":\"relay(2)\",\"lat_ms\":\"181\"}]");
+                        var members = new List<MemberInfo>
+                        {
+                            new MemberInfo { Nick = "房主小明", Ip = "10.126.126.1", GameVersion = "v1.5.7", IsHost = true },
+                            new MemberInfo { Nick = "新加坡阿杰", Ip = "10.126.126.20", GameVersion = "v1.5.7", LatencyMs = 40 },
+                            new MemberInfo { Nick = "上海老王", Ip = "10.126.126.37", GameVersion = "v1.5.7", LatencyMs = 190 },
+                        };
+                        f.TestShowHost(hostInfo, plan, before, members);
                         Application.DoEvents();
                         Check(f.BannerText.Contains("新加了 Diplomacy、Better Troops") && f.BannerText.Contains("要下载 2 个模组"),
                             "房主加了模组：成员顶上提醒新加了啥、要下多少，有「一键同步」");
@@ -659,6 +681,15 @@ namespace CalradiaLink
                             bmp.Save(png, ImageFormat.Png);
                             Console.WriteLine("  截图：" + png);
                         }
+                    }
+                    if (!asHost)
+                    {
+                        f.OfferHostUpdate(new HostInfo { Nick = "房主小明", AppVersion = "9.9.9", AppSha256 = "abc" }, true);
+                        Application.DoEvents();
+                        Check(f.BannerText.Contains("房主的助手是 v9.9.9") && f.UpdateButtonText == "更新到 v9.9.9",
+                            "房主的助手比你新：提示「从房主那里更新」，顶上按钮变成「更新到 v9.9.9」");
+                        tabs.SelectedIndex = 0;
+                        Shot(f, Path.Combine(root, "ui-member-update.png"));
                     }
                     if (asHost)
                     {
@@ -728,6 +759,59 @@ namespace CalradiaLink
             Check(same.IsEmpty, "同一版没有改动");
             var order = new Modpack { Revision = 2, LoadOrder = { "Native", "Old", "Harmony" }, Mods = a.Mods };
             Check(PackDiff.Compare(a, order).Describe() == "调整了加载顺序", "只改顺序时说「调整了加载顺序」");
+        }
+
+        /// <summary>助手自己的更新：查 GitHub、下载并校验、替换正在运行的 exe、组网线路解析。</summary>
+        static void UpdaterSteps(string root)
+        {
+            Console.WriteLine("== 4e. 自动检查更新");
+            Check(Updater.IsNewer("v9.0.0") && !Updater.IsNewer("v0.1.0") && !Updater.IsNewer("v" + AppInfo.Version), "版本比较：更高的才算新版本");
+            string notes = "**这一版新加的：**\n- **Coop 房间状态**：房主开好…\n- **加模组提醒**：房主装了…\n- **打开就连**：记住…\n- **新界面**：白色主题\n";
+            Check(Updater.Highlights(notes) == "Coop 房间状态、加模组提醒、打开就连", "更新说明摘要：" + Updater.Highlights(notes));
+
+            string savedData = AppPaths.DataDir;
+            AppPaths.DataDir = Path.Combine(root, "updata");
+            Directory.CreateDirectory(AppPaths.DataDir);
+            try
+            {
+                var rel = Updater.QueryLatest();
+                Check(rel.Tag != null && rel.Url != null && rel.Sha256?.Length == 64, $"查到 GitHub 上最新版 {rel.Tag}（{Fmt.Size(rel.Bytes)}，有 SHA256）");
+                var t = Stopwatch.StartNew();
+                string staged = Updater.StageFromGitHub(rel, "", null, null);
+                string ex = Path.Combine(staged, Updater.ExeName);
+                Check(File.Exists(ex) && File.Exists(Path.Combine(staged, "使用说明.txt")), $"下载并校验发布包，解出新的 exe 和说明书（{t.ElapsedMilliseconds / 1000.0:F1} 秒）");
+                var bad = new AppRelease { Tag = rel.Tag, Url = rel.Url, Bytes = rel.Bytes, Sha256 = new string('0', 64) };
+                string err = null;
+                try { Updater.StageFromGitHub(bad, "", null, null); } catch (Exception e) { err = e.Message; }
+                Check(err != null && err.Contains("校验"), "校验值对不上就不更新：" + err);
+            }
+            catch (Exception e) { Check(false, "连 GitHub 检查更新失败：" + e.Message); }
+            AppPaths.DataDir = savedData;
+
+            // 正在运行的 exe：改名后换上新的
+            string appDir = Path.Combine(root, "selfupdate");
+            Directory.CreateDirectory(appDir);
+            string running = Path.Combine(appDir, "CalradiaLink.exe");
+            File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), running, true);
+            string newer = Path.Combine(appDir, "new.bin");
+            File.WriteAllText(newer, "新版本");
+            using (var p = Process.Start(new ProcessStartInfo(running, "-n 30 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+            {
+                System.Threading.Thread.Sleep(300);
+                string lockErr = null;
+                try { File.Copy(newer, running, true); } catch (Exception e) { lockErr = e.GetType().Name; }
+                Check(lockErr != null, "正在运行的 exe 直接覆盖会失败（" + lockErr + "），所以要先改名");
+                Updater.ReplaceRunningExe(running, newer);
+                Check(File.ReadAllText(running) == "新版本" && File.Exists(running + ".old"), "正在运行的 exe 换成了新版本，旧的改名成 .old");
+                try { p.Kill(); p.WaitForExit(5000); } catch { }
+            }
+
+            string json = "[{\"ipv4\":\"10.126.126.1/24\",\"hostname\":\"host\",\"cost\":\"p2p\",\"lat_ms\":\"72.4\"},"
+                + "{\"ipv4\":\"10.126.126.37/24\",\"hostname\":\"a\",\"cost\":\"relay(2)\",\"lat_ms\":\"181.0\"},"
+                + "{\"ipv4\":\"10.126.126.5/24\",\"hostname\":\"me\",\"cost\":\"Local\",\"lat_ms\":\"-\"}]";
+            var routes = MainForm.ParseRoutes(json);
+            Check(routes.Count == 2 && routes["10.126.126.1"].direct && routes["10.126.126.1"].lat == 72
+                  && !routes["10.126.126.37"].direct && routes["10.126.126.37"].lat == 181, "组网线路：认出谁是直连、谁走中继、延迟多少");
         }
 
         static TabControl FindTabs(Control c)

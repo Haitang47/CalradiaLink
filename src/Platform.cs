@@ -50,6 +50,10 @@ namespace CalradiaLink
         public bool ConnectedOnce { get; set; }
         /// <summary>房主：已经提醒过的第三方模组（null = 还没初始化，第一次打开时把已装的都算进来）。</summary>
         public List<string> KnownMods { get; set; }
+        /// <summary>自动检查助手有没有新版本（GitHub，或者房主的助手比你新）。</summary>
+        public bool AutoCheckUpdate { get; set; } = true;
+        /// <summary>点过「跳过这个版本」的版本号。</summary>
+        public string SkipVersion { get; set; } = "";
 
         // 2026-12 实测：public.easytier.cn / .top 已经解析不到了；这两个社区节点能连（一个在国内，一个在美国）
         public const string DefaultRelays = "tcp://dreamlife.indevs.in:11010 tcp://easytier-us.slarker.me:11010";

@@ -48,6 +48,14 @@ namespace CalradiaLink
         internal static bool QuietNotifications;
         /// <summary>测试时不去查真的 Coop 服务器（用模拟的状态）。</summary>
         internal bool CoopProbePaused;
+        AppRelease latestRelease;               // GitHub 上比自己新的版本
+        HostInfo hostNewer;                     // 成员：房主的助手比自己新
+        string hostUpdateOffered;
+        System.Windows.Forms.Timer updateTimer;
+        int updateCheckBusy;
+        Dictionary<string, (bool direct, int lat)> etRoutes = new Dictionary<string, (bool, int)>();
+        int routeBusy;
+        DateTime lastRouteCheck;
 
         // ---------- 控件 ----------
         static readonly Font UiFont = Theme.Body;
@@ -72,6 +80,7 @@ namespace CalradiaLink
         NavBar nav;
         Banner banner;
         NotifyIcon tray;
+        Button btnUpdate;
         readonly List<Control> busyDisabled = new List<Control>();
 
         public MainForm(string[] args, string gameDirOverride)
@@ -96,7 +105,7 @@ namespace CalradiaLink
             Activated += (s, e) => OnActivatedCheckMods();
             FormClosing += (s, e) =>
             {
-                SaveFields(); Disconnect(); coopTimer?.Stop(); cache?.Save(); S.Save();
+                SaveFields(); Disconnect(); coopTimer?.Stop(); updateTimer?.Stop(); cache?.Save(); S.Save();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
             };
         }
@@ -127,10 +136,14 @@ namespace CalradiaLink
             titles.Controls.Add(titleRow);
             titles.Controls.Add(lblGame);
             var dirBtn = Btn("更改游戏目录…", ChangeGameDir);
-            dirBtn.Margin = new Padding(0, 8, 0, 0);
+            btnUpdate = Btn("检查更新", OnUpdateButton);
+            var headBtns = Flow(btnUpdate, dirBtn);
+            headBtns.WrapContents = false;
+            headBtns.Margin = new Padding(0, 6, 0, 0);
+            dirBtn.Margin = new Padding(0, 3, 0, 3);
             header.Controls.Add(logo, 0, 0);
             header.Controls.Add(titles, 1, 0);
-            header.Controls.Add(dirBtn, 2, 0);
+            header.Controls.Add(headBtns, 2, 0);
 
             tabs = new PageTabs { Dock = DockStyle.Fill };
             tabs.TabPages.Add(BuildConnectTab());
@@ -232,7 +245,7 @@ namespace CalradiaLink
             Theme.CollapseWhenEmpty(lblCoopDetail);
             var coopCard = new Card("Coop 房间", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
 
-            lvMembers = MakeList(false, ("昵称", 96), ("地址", 100), ("延迟", 52), ("版本", 66), ("整合包", 100), ("身份", 44));
+            lvMembers = MakeList(false, ("昵称", 84), ("地址", 142), ("延迟", 54), ("版本", 56), ("整合包", 104), ("身份", 40));
             var membersCard = new Card("房间成员", lvMembers);
 
             // 下半部分左右分：Coop 房间 | 房间成员
@@ -523,6 +536,13 @@ namespace CalradiaLink
             modulesSig = game != null ? ModulesSig() : null;
             CheckNewMods();
             StartCoopProbe();
+            StartUpdateChecks();
+            if (startArgs.Contains("--updated"))
+            {
+                Log.Info($"助手已更新到 v{AppInfo.Version}");
+                banner.ShowBanner(BannerKind.Success, "updated", $"助手已经更新到 v{AppInfo.Version}。",
+                    ("看看更新了啥", () => OpenUrl(Updater.ReleasesPage + "/tag/v" + AppInfo.Version, Updater.ReleasesPage)));
+            }
             if (startArgs.Contains("--autoconnect")) BeginInvoke((Action)(() => Connect()));
             else if (S.AutoConnect && S.ConnectedOnce && game != null) BeginInvoke((Action)TryAutoConnect);
         }
@@ -699,6 +719,7 @@ namespace CalradiaLink
                         GetPack = () => pack,
                         ResolveModDir = id => idx.Find(id)?.Dir,
                         GetHostInfo = MakeHostInfo,
+                        GetAppFile = () => Application.ExecutablePath,
                         GetSelf = () => new MemberInfo
                         {
                             Nick = S.Nick, Ip = S.ConnMode == Settings.ModeSteam ? "Steam P2P" : et.MyIp ?? "本机", GameVersion = game.Version, IsHost = true,
@@ -770,6 +791,7 @@ namespace CalradiaLink
                 HasPack = pack != null, PackName = pack?.Name, PackRevision = pack?.Revision ?? 0, PackHash = pack?.ContentHash(),
                 CoopOpen = st != null, CoopReady = st?.Ready ?? false, CoopSave = st?.Save, CoopVisibility = st?.Visibility,
                 CoopHasPassword = !string.IsNullOrEmpty(st?.Password), CoopPassword = keyed ? st?.Password : null,
+                AppSha256 = Updater.OwnSha256(),
             };
         }
 
@@ -802,6 +824,7 @@ namespace CalradiaLink
         void PresenceTick()
         {
             if (!connected) return;
+            RefreshRoutes();
             if (S.IsHost)
             {
                 if (server == null) return;
@@ -838,8 +861,10 @@ namespace CalradiaLink
                         lastHostCoopReady = coopReady;
                         ShowCoopCard();
                         ShowMembers(resp.Members, resp.Host);
-                        lblConn.Text = $"已连上房主 {resp.Host.Nick} · 延迟约 {lastLatency} ms" + SteamSuffix();
-                        lblConn.ForeColor = Theme.Success;
+                        string route = RouteText(EasyTier.HostIp);
+                        lblConn.Text = $"已连上房主 {resp.Host.Nick} · " + (route ?? $"延迟约 {lastLatency} ms") + SteamSuffix();
+                        lblConn.ForeColor = route != null && route.StartsWith("走中继") ? Theme.Warning : Theme.Success;
+                        OfferHostUpdate(resp.Host, false);
                         if (resp.Host.HasPack && resp.Host.PackHash != lastHostPackHash && !busy)
                         {
                             bool first = lastHostPackHash == null;
@@ -863,6 +888,22 @@ namespace CalradiaLink
             });
         }
 
+        /// <summary>这个人和我之间的组网线路（直连 / 走中继）。</summary>
+        string RouteKind(MemberInfo m)
+        {
+            string ip = m.IsHost ? EasyTier.HostIp : m.Ip;
+            if (Mode != Settings.ModeEasyTier || ip == null || ip == et.MyIp || !etRoutes.TryGetValue(ip, out var r)) return null;
+            return r.direct ? "直连" : "走中继";
+        }
+
+        string LatencyText(MemberInfo m)
+        {
+            string ip = m.IsHost ? EasyTier.HostIp : m.Ip;
+            if (Mode == Settings.ModeEasyTier && ip != null && ip != et.MyIp && etRoutes.TryGetValue(ip, out var r) && r.lat >= 0) return r.lat + " ms";
+            if (m.IsHost) return "—";
+            return m.LatencyMs >= 0 ? m.LatencyMs + " ms" : "?";
+        }
+
         void ShowMembers(List<MemberInfo> members, HostInfo host)
         {
             lvMembers.BeginUpdate();
@@ -878,7 +919,8 @@ namespace CalradiaLink
                 else packText = m.PackRevision > 0 ? $"⚠ 还是第 {m.PackRevision} 版，需同步" : "⚠ 未同步";
                 var it = new ListViewItem(new[]
                 {
-                    m.Nick, S.ConnMode == Settings.ModeSteam && (m.Ip == "127.0.0.1" || m.Ip == "::1") ? "Steam P2P" : m.Ip ?? "", m.IsHost ? "—" : (m.LatencyMs >= 0 ? m.LatencyMs + " ms" : "?"), ver, packText, m.IsHost ? "房主" : "成员",
+                    m.Nick, S.ConnMode == Settings.ModeSteam && (m.Ip == "127.0.0.1" || m.Ip == "::1") ? "Steam P2P" : (m.Ip ?? "") + (RouteKind(m) is string rk ? " · " + rk : ""),
+                    LatencyText(m), ver, packText, m.IsHost ? "房主" : "成员",
                 });
                 if (ver.Contains("⚠") || packText.Contains("⚠")) it.ForeColor = Theme.Warning;
                 lvMembers.Items.Add(it);
@@ -1319,14 +1361,214 @@ namespace CalradiaLink
             Activate();
         }
 
+        // =====================================================================
+        // 助手自己的更新
+        // =====================================================================
+        void StartUpdateChecks()
+        {
+            updateTimer = new System.Windows.Forms.Timer { Interval = 8000 };   // 打开 8 秒后查一次，之后每 6 小时
+            updateTimer.Tick += (s, e) =>
+            {
+                updateTimer.Interval = 6 * 3600 * 1000;
+                if (S.AutoCheckUpdate) CheckForUpdate(false);
+            };
+            updateTimer.Start();
+        }
+
+        void OnUpdateButton()
+        {
+            var h = hostNewer;
+            if (h != null && client != null && Updater.IsNewer(h.AppVersion)) { OfferHostUpdate(h, true); return; }
+            if (latestRelease != null && Updater.IsNewer(latestRelease.Tag)) { ShowUpdateBanner(latestRelease, true); return; }
+            CheckForUpdate(true);
+        }
+
+        void CheckForUpdate(bool manual)
+        {
+            if (Interlocked.Exchange(ref updateCheckBusy, 1) == 1) return;
+            if (manual) SetStatus("正在检查助手有没有新版本…");
+            Task.Run(() =>
+            {
+                AppRelease r = null;
+                Exception err = null;
+                try { r = Updater.QueryLatest(); }
+                catch (Exception ex) { err = ex; }
+                finally { Interlocked.Exchange(ref updateCheckBusy, 0); }
+                UI(() =>
+                {
+                    if (err != null)
+                    {
+                        Log.Info("检查更新失败：" + err.Message);
+                        if (manual)
+                        {
+                            SetStatus("检查更新失败");
+                            MessageBox.Show(this, "连不上 GitHub，查不了新版本：" + err.Message
+                                + "\r\n\r\n国内打不开 GitHub 也没关系：房主的助手比你新时，会提示你直接从房主那里更新。", AppInfo.Name);
+                        }
+                        return;
+                    }
+                    if (!Updater.IsNewer(r.Tag))
+                    {
+                        if (manual) { SetStatus($"已经是最新版 v{AppInfo.Version}"); MessageBox.Show(this, $"已经是最新版 v{AppInfo.Version}。", AppInfo.Name); }
+                        return;
+                    }
+                    latestRelease = r;
+                    MarkUpdateButton(r.Tag);
+                    Log.Info($"助手有新版本 {r.Tag}（你的是 v{AppInfo.Version}）");
+                    if (manual || !string.Equals(S.SkipVersion, r.Tag, StringComparison.OrdinalIgnoreCase)) ShowUpdateBanner(r, manual);
+                });
+            });
+        }
+
+        void MarkUpdateButton(string tag)
+        {
+            btnUpdate.Text = "更新到 " + (tag.StartsWith("v") ? tag : "v" + tag);
+            if (btnUpdate is UiButton ub) ub.Kind = ButtonKind.Primary;
+            btnUpdate.Font = Theme.Bold;
+        }
+
+        /// <summary>同步模组、Coop 开服这些提醒更要紧，正显示着就不盖掉（顶上的按钮会一直显示「更新到 vX」）。</summary>
+        bool BannerFree(bool force) => force || !banner.Visible || banner.Tag2 == "update" || banner.Tag2 == "synced" || banner.Tag2 == "published" || banner.Tag2 == "updated";
+
+        internal void ShowUpdateBanner(AppRelease r, bool force)
+        {
+            if (!BannerFree(force)) return;
+            string hl = Updater.Highlights(r.Notes);
+            banner.ShowBanner(BannerKind.Info, "update", $"助手有新版本 {r.Tag}（你的是 v{AppInfo.Version}）" + (hl.Length > 0 ? "，新加了：" + hl : "")
+                + "。只换助手本身，设置、整合包、模组都不动。",
+                ("更新并重启", () => UpdateFromGitHub(r)),
+                ("看看更新了啥", () => OpenUrl(r.PageUrl ?? Updater.ReleasesPage, Updater.ReleasesPage)),
+                ("跳过这个版本", () => { S.SkipVersion = r.Tag; S.Save(); banner.HideBanner(); }));
+        }
+
+        /// <summary>成员：房主的助手比自己新，就提示直接从房主那里更新（不用上 GitHub）。</summary>
+        internal void OfferHostUpdate(HostInfo h, bool force)
+        {
+            if (!Updater.IsNewer(h.AppVersion) || string.IsNullOrEmpty(h.AppSha256)) return;
+            hostNewer = h;
+            MarkUpdateButton(h.AppVersion);
+            if (!force && (hostUpdateOffered == h.AppVersion || string.Equals(S.SkipVersion, "v" + h.AppVersion, StringComparison.OrdinalIgnoreCase))) return;
+            hostUpdateOffered = h.AppVersion;
+            if (!BannerFree(force)) return;
+            Log.Info($"房主的助手是 v{h.AppVersion}，比你的 v{AppInfo.Version} 新");
+            banner.ShowBanner(BannerKind.Info, "update", $"房主的助手是 v{h.AppVersion}，你的是 v{AppInfo.Version}。可以直接从房主那里更新（不用上 GitHub），设置、整合包都保留。",
+                ("从房主那里更新", () => UpdateFromHost(h)),
+                ("跳过这个版本", () => { S.SkipVersion = "v" + h.AppVersion; S.Save(); banner.HideBanner(); }));
+        }
+
+        bool ConfirmUpdate(string tag)
+        {
+            if (busy) { MessageBox.Show(this, "还有操作在进行，等它做完再更新。", AppInfo.Name); return false; }
+            string msg = $"更新到 {tag}？\r\n\r\n助手会下载新版本并自动重启" + (connected ? "，重启后自动连回房间" : "")
+                + "。设置、整合包、模组都不受影响；游戏开着也没关系。";
+            return MessageBox.Show(this, msg, AppInfo.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK;
+        }
+
+        void UpdateFromGitHub(AppRelease r)
+        {
+            if (!ConfirmUpdate(r.Tag)) return;
+            string staged = null;
+            RunBusy("下载新版助手", () => staged = Updater.StageFromGitHub(r, S.GithubMirror, SetStatus, SetProgress), () => FinishUpdate(staged, r.Tag));
+        }
+
+        void UpdateFromHost(HostInfo h)
+        {
+            var c = client;
+            if (c == null) { MessageBox.Show(this, "先连上房主。", AppInfo.Name); return; }
+            if (!ConfirmUpdate("v" + h.AppVersion)) return;
+            string staged = null;
+            RunBusy("从房主那里下载新版助手", () =>
+            {
+                string tmp = Path.Combine(AppPaths.DataDir, "app-from-host.tmp");
+                try
+                {
+                    c.DownloadApp(tmp, SetProgress);
+                    staged = Updater.StageExe(tmp, h.AppSha256, h.AppVersion);
+                }
+                finally { try { File.Delete(tmp); } catch { } }
+            }, () => FinishUpdate(staged, "v" + h.AppVersion));
+        }
+
+        void FinishUpdate(string staged, string tag)
+        {
+            if (staged == null) return;
+            try
+            {
+                SaveFields();
+                var args = new List<string>();
+                for (int i = 0; i < startArgs.Length; i++)
+                {
+                    string a = startArgs[i];
+                    if (a == "--autoconnect" || a == "--updated") continue;
+                    if (a == "--wait-pid") { i++; continue; }
+                    args.Add(a);
+                }
+                if (connected) args.Add("--autoconnect");
+                Updater.ApplyAndRestart(staged, args);
+                Log.Info($"已换成 {tag}，正在重启助手");
+                Close();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("更新失败", ex);
+                MessageBox.Show(this, "更新失败：" + ex.Message + "\r\n\r\n可以到 GitHub 手动下载：" + Updater.ReleasesPage, AppInfo.Name);
+            }
+        }
+
+        // =====================================================================
+        // 组网线路：每个人是直连还是走中继、延迟多少
+        // =====================================================================
+        void RefreshRoutes()
+        {
+            if (Mode != Settings.ModeEasyTier || !et.Running) { if (etRoutes.Count > 0) etRoutes = new Dictionary<string, (bool, int)>(); return; }
+            if ((DateTime.UtcNow - lastRouteCheck).TotalSeconds < 15 || Interlocked.Exchange(ref routeBusy, 1) == 1) return;
+            lastRouteCheck = DateTime.UtcNow;
+            Task.Run(() =>
+            {
+                Dictionary<string, (bool, int)> map = null;
+                try { map = ParseRoutes(et.PeersText()); }
+                catch { }
+                finally { Interlocked.Exchange(ref routeBusy, 0); }
+                if (map != null) UI(() => etRoutes = map);
+            });
+        }
+
+        /// <summary>从 easytier-cli 的节点表里读出：虚拟 IP → (是否直连, 延迟 ms)。</summary>
+        internal static Dictionary<string, (bool direct, int lat)> ParseRoutes(string peersText)
+        {
+            var map = new Dictionary<string, (bool, int)>();
+            if (string.IsNullOrEmpty(peersText)) return map;
+            foreach (var r in EasyTier.ParseTable(peersText))
+            {
+                r.TryGetValue("ipv4", out var ip); r.TryGetValue("cost", out var cost); r.TryGetValue("lat_ms", out var lat);
+                if (string.IsNullOrEmpty(ip) || string.IsNullOrEmpty(cost) || cost.Equals("Local", StringComparison.OrdinalIgnoreCase)) continue;
+                ip = ip.Split('/')[0].Trim();
+                bool direct = cost.IndexOf("p2p", StringComparison.OrdinalIgnoreCase) >= 0 || cost == "1";
+                int ms = double.TryParse(lat, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? (int)Math.Round(d) : -1;
+                map[ip] = (direct, ms);
+            }
+            return map;
+        }
+
+        /// <summary>「直连 · 85 ms」这样的文字；不是内置组网或者还不知道就返回 null。</summary>
+        string RouteText(string ip)
+        {
+            if (ip == null || Mode != Settings.ModeEasyTier || !etRoutes.TryGetValue(ip, out var r)) return null;
+            return (r.direct ? "直连" : "走中继") + (r.lat >= 0 ? $" · {r.lat} ms" : "");
+        }
+
         void UpdateGameAddrHint() => ShowCoopCard();
 
         /// <summary>测试用：假装已经连上房主，看界面怎么显示。</summary>
-        internal void TestShowHost(HostInfo h, SyncPlan plan, Modpack before)
+        internal void TestShowHost(HostInfo h, SyncPlan plan, Modpack before, List<MemberInfo> members = null)
         {
             connected = true;
             lastHost = h;
             UpdateRoleUi();
+            if (members != null) ShowMembers(members, h);
+            string route = RouteText(EasyTier.HostIp);
+            lblConn.Text = $"已连上房主 {h.Nick} · " + (route ?? "延迟约 40 ms");
+            lblConn.ForeColor = route != null && route.StartsWith("走中继") ? Theme.Warning : Theme.Success;
             bool ready = h.CoopOpen && h.CoopReady;
             if (ready && !lastHostCoopReady) OnHostCoopReady(h);
             lastHostCoopReady = ready;
@@ -1335,6 +1577,8 @@ namespace CalradiaLink
         }
 
         internal string BannerText => banner.Message;
+        internal string UpdateButtonText => btnUpdate.Text;
+        internal void TestRoutes(string peersText) { etRoutes = ParseRoutes(peersText); }
         internal void TestGameLabel(string text) => lblGame.Text = text;   // 截图给 README 用，不露出本机路径
         internal string CoopCardText => lblCoopState.Text + "\n" + lblCoopDetail.Text + "\n" + lblGameAddr.Text;
 

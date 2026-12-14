@@ -16,7 +16,13 @@ namespace CalradiaLink
             {
                 if (args[i] == "--data-dir") AppPaths.DataDir = Path.GetFullPath(args[i + 1]);
                 if (args[i] == "--game-dir") gameDir = args[i + 1];
+                if (args[i] == "--wait-pid" && int.TryParse(args[i + 1], out int pid))
+                {
+                    // 刚更新完：等旧版本退出（它要先断开房间、放开端口）
+                    try { using (var p = System.Diagnostics.Process.GetProcessById(pid)) p.WaitForExit(20000); } catch { }
+                }
             }
+            Updater.CleanupOld();
             Directory.CreateDirectory(AppPaths.DataDir);
             Log.FilePath = AppPaths.LogFile;
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
@@ -29,7 +35,10 @@ namespace CalradiaLink
 
             using (var mutex = new Mutex(false, "CalradiaLink-" + AppPaths.DataDir.ToLowerInvariant().GetHashCode()))
             {
-                if (!mutex.WaitOne(0) && !Array.Exists(args, a => a == "--autoconnect"))
+                bool got;
+                try { got = mutex.WaitOne(Array.Exists(args, a => a == "--updated") ? 5000 : 0); }
+                catch (AbandonedMutexException) { got = true; }   // 上一个助手没正常退出
+                if (!got && !Array.Exists(args, a => a == "--autoconnect"))
                 {
                     MessageBox.Show("助手已经打开了。", AppInfo.Name);
                     return;
