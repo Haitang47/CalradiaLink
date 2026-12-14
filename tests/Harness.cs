@@ -250,6 +250,7 @@ namespace CalradiaLink
                 CoopSteps(root, real, officials);
                 CoopChannelSteps(root);
                 UpdaterSteps(root);
+                NoInheritSteps(root);
                 CheckupAndBackupSteps(root, realGame);
                 CoopSettingsSteps(root);
 
@@ -1115,6 +1116,77 @@ namespace CalradiaLink
             var routes = MainForm.ParseRoutes(json);
             Check(routes.Count == 2 && routes["10.126.126.1"].direct && routes["10.126.126.1"].lat == 72
                   && !routes["10.126.126.37"].direct && routes["10.126.126.37"].lat == 181, "组网线路：认出谁是直连、谁走中继、延迟多少");
+        }
+
+        /// <summary>助手开的端口不能被它启动的程序（游戏、组网组件、新版本助手）带走。</summary>
+        static void NoInheritSteps(string root)
+        {
+            Console.WriteLine("== 4e2. 端口不被子程序带走");
+            string waitfor = Path.Combine(Environment.SystemDirectory, "waitfor.exe");
+            Process Child() => Process.Start(new ProcessStartInfo(waitfor, "/t 30 CalradiaLinkTest" + Guid.NewGuid().ToString("N").Substring(0, 8))
+                { UseShellExecute = false, CreateNoWindow = true });   // 和启动游戏的方式一样
+            void Kill(int pid) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
+
+            // 对照：.NET 默认开的端口会被子程序带走（就是这次的报错）
+            int p0 = FreePort();
+            var raw = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, p0);
+            raw.Start();
+            Check(NoInherit.IsInheritable(raw.Server), "（对照）.NET 默认开的端口能被子程序继承");
+            using (var c = Child())
+            {
+                raw.Stop();
+                Check(!CanBind(p0), "（对照）关了端口，子程序还占着，再开就报「端口被占用」");
+                Kill(c.Id);
+            }
+            Check(CanBind(p0), "（对照）子程序退出后端口才放开");
+
+            // 同步服务：开着的时候启动了游戏，关掉后端口要马上能再开
+            int p1 = FreePort();
+            var server = new SyncServer { PendingDir = Path.Combine(root, "noinherit-pending") };
+            server.Start(p1, loopbackOnly: true);
+            using (var c = Child())
+            {
+                server.Stop();
+                Check(CanBind(p1), "同步服务的端口不会被启动的游戏带走，关了马上能再开");
+                Kill(c.Id);
+            }
+
+            // 重启助手的启动方式：就算有没设好的端口，新进程也拿不到
+            int p2 = FreePort();
+            var raw2 = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, p2);
+            raw2.Start();
+            int pid = NoInherit.StartProcess(waitfor, new[] { "/t", "30", "CalradiaLinkTest" + Guid.NewGuid().ToString("N").Substring(0, 8) }, root);
+            raw2.Stop();
+            Check(pid > 0 && CanBind(p2), "重启助手时不把任何端口带给新进程");
+            Kill(pid);
+
+            var a = Updater.RestartArgs(new[] { "--data-dir", @"D:\a b", "--wait-pid", "123", "--updated", "--clean-start", "--autoconnect" }, 456);
+            Check(string.Join("|", a) == @"--data-dir|D:\a b|--wait-pid|456|--clean-start", "重启参数：去掉上次的标记，保留数据目录，等当前进程退出：" + string.Join(" ", a));
+            Check(NoInherit.ArgLine(a) == "--data-dir \"D:\\a b\" --wait-pid 456 --clean-start", "拼成命令行时带空格的参数加引号");
+            Check(Updater.NeedsCleanRestart(new[] { "--wait-pid", "1", "--updated" }), "旧版本更新后启动的（没有 --clean-start）要再干净启动一次");
+            Check(!Updater.NeedsCleanRestart(new[] { "--wait-pid", "1", "--updated", "--clean-start" }) && !Updater.NeedsCleanRestart(new[] { "--autoconnect" }),
+                "新版本重启的、正常打开的，都不用");
+        }
+
+        static int FreePort()
+        {
+            var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            l.Start();
+            int p = ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            return p;
+        }
+
+        static bool CanBind(int port)
+        {
+            try
+            {
+                var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
+                l.Start();
+                l.Stop();
+                return true;
+            }
+            catch (System.Net.Sockets.SocketException) { return false; }
         }
 
         static TabControl FindTabs(Control c)

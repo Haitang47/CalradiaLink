@@ -692,8 +692,10 @@ namespace CalradiaLink
                     var r = MessageBox.Show(this, "内置组网要创建一块虚拟网卡，需要管理员权限。\r\n点「确定」后会以管理员身份重新打开助手并自动连接。",
                         AppInfo.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
                     if (r != DialogResult.OK) return;
-                    var args = string.Join(" ", startArgs.Where(a => a != "--autoconnect").Select(a => a.Contains(" ") ? "\"" + a + "\"" : a));
-                    if (Elevation.RelaunchElevated((args + " --autoconnect").Trim())) { Disconnect(); Close(); }
+                    // 新的（管理员）助手先等这个退出、放开端口，再自动连接
+                    var args = Updater.RestartArgs(startArgs, Process.GetCurrentProcess().Id);
+                    args.Add("--autoconnect");
+                    if (Elevation.RelaunchElevated(NoInherit.ArgLine(args))) { Disconnect(); Close(); }
                     return;
                 }
                 try
@@ -753,7 +755,10 @@ namespace CalradiaLink
                 catch (Exception ex)
                 {
                     Log.Error("启动同步服务失败", ex);
-                    MessageBox.Show(this, $"启动同步服务失败（端口 {S.Port} 可能被占用）：{ex.Message}", AppInfo.Name);
+                    bool inUse = ex is System.Net.Sockets.SocketException se && se.SocketErrorCode == System.Net.Sockets.SocketError.AddressAlreadyInUse;
+                    MessageBox.Show(this, inUse
+                        ? $"开不了房：端口 {S.Port} 被别的程序占着。\r\n\r\n多半是还有一个助手没关干净。关掉所有助手窗口再打开助手试试；还不行就重启电脑。"
+                        : $"启动同步服务失败（端口 {S.Port}）：{ex.Message}", AppInfo.Name);
                     server?.Stop();
                     server = null;
                     et.Stop();
@@ -1507,14 +1512,7 @@ namespace CalradiaLink
             try
             {
                 SaveFields();
-                var args = new List<string>();
-                for (int i = 0; i < startArgs.Length; i++)
-                {
-                    string a = startArgs[i];
-                    if (a == "--autoconnect" || a == "--updated") continue;
-                    if (a == "--wait-pid") { i++; continue; }
-                    args.Add(a);
-                }
+                var args = Updater.RestartArgs(startArgs, Process.GetCurrentProcess().Id);
                 if (connected) args.Add("--autoconnect");
                 Updater.ApplyAndRestart(staged, args);
                 Log.Info($"已换成 {tag}，正在重启助手");

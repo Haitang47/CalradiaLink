@@ -25,6 +25,7 @@ namespace CalradiaLink
             Updater.CleanupOld();
             Directory.CreateDirectory(AppPaths.DataDir);
             Log.FilePath = AppPaths.LogFile;
+            if (Updater.NeedsCleanRestart(args) && CleanRestart(args)) return;
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
 
             Application.EnableVisualStyles();
@@ -44,6 +45,28 @@ namespace CalradiaLink
                     return;
                 }
                 Application.Run(new MainForm(args, gameDir));
+            }
+        }
+
+        /// <summary>
+        /// 0.7.0 及更早的版本更新后启动我们时，把它开着的端口也交给了我们，我们自己开房会撞上。
+        /// 不继承任何句柄地再启动一次自己（新的那个等我们退出），端口就随我们一起放开了。
+        /// </summary>
+        static bool CleanRestart(string[] args)
+        {
+            try
+            {
+                var next = Updater.RestartArgs(args, System.Diagnostics.Process.GetCurrentProcess().Id);
+                if (Array.IndexOf(args, "--updated") >= 0) next.Add("--updated");
+                if (Array.IndexOf(args, "--autoconnect") >= 0) next.Add("--autoconnect");
+                NoInherit.StartProcess(Application.ExecutablePath, next, Path.GetDirectoryName(Application.ExecutablePath));
+                Log.Info("旧版本重启时把端口带了过来，已重新干净地启动一次助手");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("重新干净启动失败，照常打开", ex);
+                return false;
             }
         }
 

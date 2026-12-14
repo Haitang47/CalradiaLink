@@ -152,11 +152,40 @@ namespace CalradiaLink
                 }
                 catch (Exception ex) { Log.Warn($"更新 {rel} 失败：{ex.Message}"); }
             }
-            var args = new List<string> { "--wait-pid", Process.GetCurrentProcess().Id.ToString(), "--updated" };
-            args.AddRange(extraArgs ?? Enumerable.Empty<string>());
-            Process.Start(new ProcessStartInfo(exe, string.Join(" ", args.Select(a => a.Contains(" ") ? "\"" + a + "\"" : a)))
-            { UseShellExecute = false, WorkingDirectory = appDir });
+            var args = new List<string>(extraArgs ?? Enumerable.Empty<string>()) { "--updated" };
+            NoInherit.StartProcess(exe, args, appDir);
         }
+
+        /// <summary>
+        /// 重启助手用的参数：去掉上次重启留下的标记，加上「等我（waitPid）退出」和「干净启动」。
+        /// 其他参数（--data-dir、--game-dir）原样保留。
+        /// </summary>
+        public static List<string> RestartArgs(IEnumerable<string> startArgs, int waitPid)
+        {
+            var list = (startArgs ?? Enumerable.Empty<string>()).ToList();
+            var result = new List<string>();
+            for (int i = 0; i < list.Count; i++)
+            {
+                string a = list[i];
+                if (a == "--autoconnect" || a == "--updated" || a == CleanStartArg) continue;
+                if (a == "--wait-pid") { i++; continue; }
+                result.Add(a);
+            }
+            result.Add("--wait-pid");
+            result.Add(waitPid.ToString());
+            result.Add(CleanStartArg);
+            return result;
+        }
+
+        /// <summary>这一版起，重启助手都不继承句柄，并带上这个标记。</summary>
+        public const string CleanStartArg = "--clean-start";
+
+        /// <summary>
+        /// 0.7.0 及更早的版本更新后重启时，会把自己的端口带给新版本，新版本开房就报「端口被占用」。
+        /// 被这样启动的（有 --wait-pid、没有 --clean-start）要先干净地再启动一次自己。
+        /// </summary>
+        public static bool NeedsCleanRestart(string[] args) =>
+            args != null && Array.IndexOf(args, "--wait-pid") >= 0 && Array.IndexOf(args, CleanStartArg) < 0;
 
         /// <summary>运行中的 exe 不能覆盖，但能改名：旧的改成 .old，新的放到原位置。失败就改回去。</summary>
         public static void ReplaceRunningExe(string exe, string newExe)

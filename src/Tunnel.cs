@@ -77,7 +77,7 @@ namespace CalradiaLink
         public static P2PTunnel StartMember(IP2PTransport t, ulong hostPeer)
         {
             var tun = new P2PTunnel(t, false, 0, hostPeer);
-            tun.listener = new TcpListener(IPAddress.Loopback, 0);
+            tun.listener = NoInherit.Mark(new TcpListener(IPAddress.Loopback, 0));
             tun.listener.Start();
             tun.LocalPort = ((IPEndPoint)tun.listener.LocalEndpoint).Port;
             tun.StartPump();
@@ -160,7 +160,7 @@ namespace CalradiaLink
                     {
                         try
                         {
-                            var tcp = new TcpClient { NoDelay = true };
+                            var tcp = NoInherit.Mark(new TcpClient { NoDelay = true });
                             tcp.Connect(IPAddress.Loopback, targetPort);
                             c.Tcp = tcp;
                             StartPipes(c);
@@ -193,7 +193,7 @@ namespace CalradiaLink
             while (running)
             {
                 TcpClient tcp;
-                try { tcp = listener.AcceptTcpClient(); }
+                try { tcp = NoInherit.Mark(listener.AcceptTcpClient()); }
                 catch { if (!running) return; continue; }
                 tcp.NoDelay = true;
                 var c = new Conn { Peer = hostPeer, Id = (uint)Interlocked.Increment(ref nextId), Tcp = tcp };

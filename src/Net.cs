@@ -145,7 +145,7 @@ namespace CalradiaLink
 
         public void Start(int port, bool loopbackOnly = false)
         {
-            listener = new TcpListener(loopbackOnly ? IPAddress.Loopback : IPAddress.Any, port);
+            listener = NoInherit.Mark(new TcpListener(loopbackOnly ? IPAddress.Loopback : IPAddress.Any, port));
             listener.Start();
             Port = port;
             running = true;
@@ -183,7 +183,7 @@ namespace CalradiaLink
             while (running)
             {
                 TcpClient c;
-                try { c = listener.AcceptTcpClient(); }
+                try { c = NoInherit.Mark(listener.AcceptTcpClient()); }
                 catch { if (!running) return; Thread.Sleep(100); continue; }
                 ThreadPool.QueueUserWorkItem(_ => Handle(c));
             }

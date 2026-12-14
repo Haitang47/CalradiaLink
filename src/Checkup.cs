@@ -270,7 +270,7 @@ namespace CalradiaLink
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                using (var u = new UdpClient(ip.AddressFamily))
+                using (var u = NoInherit.Mark(new UdpClient(ip.AddressFamily)))
                 {
                     try
                     {
