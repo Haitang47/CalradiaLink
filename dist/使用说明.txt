@@ -138,7 +138,8 @@ Coop 由 Bannerlord-Coop-Team 开发，免费；它的许可证不允许别人�
    - 所有人的角色都存在房主电脑上：存档（.sav）旁边同名的 .json 按 Steam 账号记录每个人对应哪个角色。
      朋友的电脑上不存联机进度。
    - 下次房主用最新的那个存档开房，朋友用同一个 Steam 账号加入，就直接回到自己的角色；换了 Steam 账号会被当成新人，重新建角色。
-   - 房主结束前一定要存一次档（Esc → 保存），确认存档旁边有同名的 .json；备份或换人当房主时，.sav 和 .json 要一起拷。
+   - 房主结束前一定要存一次档：Alt+Tab 切到 Coop 服务器窗口，Esc → 保存（你玩的那个窗口里没有「保存」）；
+     确认存档旁边有同名的 .json；备份或换人当房主时，.sav 和 .json 要一起拷。
    - 房主不开服务器，别人就进不去这个世界。
 8. 角色死了怎么办：
    - 原版里打仗被打倒一般只会受伤或被俘，被俘后可以逃跑或被赎回，和单机一样。
@@ -261,7 +262,7 @@ Coop 由 Bannerlord-Coop-Team 开发，免费；它的许可证不允许别人�
 - 游戏里的「战役选项」是灰的（Managing campaign options is disabled on clients）：正常。Coop 的服务器是另一个骑砍2 窗口，
   你玩的那个也算客户端，难度只能在服务器配置里改。
 - 助手「Coop 房间」→「服务器设置」：难度和联机规则都是中文下拉框，保存后下次开服生效
-  （先在游戏里存档 → 关掉服务器窗口 → 重新 Host）。
+  （先在服务器窗口里存档 → 关掉服务器窗口 → 重新 Host）。
 - 配置文件在：文档\Mount and Blade II Bannerlord\CoopData\mod-config.json，第一次保存前会留一份 mod-config.json.before-calradialink。
 
 

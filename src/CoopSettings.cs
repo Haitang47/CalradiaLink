@@ -226,7 +226,7 @@ namespace CalradiaLink
             };
             if (file != null && serverRunning())
             {
-                top.Text += "\r\nCoop 服务器正开着：改完要先在游戏里存档、关掉服务器窗口，再重新 Host 才生效。";
+                top.Text += "\r\nCoop 服务器正开着：改完要先在服务器窗口里存档（Esc → 保存）、关掉服务器窗口，再重新 Host 才生效。";
                 top.ForeColor = Theme.Warning;
                 top.Height = 76;
             }
@@ -354,7 +354,7 @@ namespace CalradiaLink
                 var ch = SaveChanges();
                 if (ch.Count == 0) { MessageBox.Show(this, "没有改动。", AppInfo.Name); return; }
                 MessageBox.Show(this, "已保存：\r\n" + string.Join("\r\n", ch) + "\r\n\r\n"
-                    + (serverRunning() ? "服务器正开着：先在游戏里存档，关掉服务器窗口，再重新 Host 才生效。" : "下次开服（Host Co-op Sandbox）生效。"), AppInfo.Name);
+                    + (serverRunning() ? "服务器正开着：先在服务器窗口里存档（Esc → 保存），关掉服务器窗口，再重新 Host 才生效。" : "下次开服（Host Co-op Sandbox）生效。"), AppInfo.Name);
             }
             catch (Exception ex) { MessageBox.Show(this, "保存失败，文件没动：" + ex.Message, AppInfo.Name); }
         }
