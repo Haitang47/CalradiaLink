@@ -6,19 +6,21 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-v0.9.1.zip) | 解压到独立文件夹，运行 CalradiaLink.exe |
-| [第 9 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-Mods-v9-Coop-v0.1.9.calpack) | 初次安装，含 Coop、中文补丁、外交和其他模组 |
-| [第 9 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-R9-CoopChinese-v1.3.1-Diplomacy.calpatch) | 同系列第 5 至 8 版可直接升级，约 27 MB |
+| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-v0.9.1.zip) | 解压到独立文件夹，运行 CalradiaLink.exe |
+| [第 10 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-Mods-v10-Coop-v0.1.9.calpack) | 初次安装，含 Coop、中文补丁、外交和其他模组 |
+| [第 10 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-R10-CoopChinese-v1.3.2-Diplomacy.calpatch) | 同系列第 5 至 9 版可直接升级，约 27 MB |
+
+**第 10 版修复启动报错**  解决第 9 版在扫描 CoopChinese 时找不到 Common.dll 的问题。已用整套模组正常启动到主菜单。助手 v0.9.1 可以继续使用，房主和成员都要导入第 10 版。
 
 ### 怎么更新
 
-1. 房主先备份存档，所有人退出游戏、服务器和官方启动器。用助手检查更新，或下载 [助手 v0.9.1](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-v0.9.1.zip) 解压运行。
-2. 已用同系列第 5 至 8 版的玩家，在「导入整合包」选 [第 9 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-R9-CoopChinese-v1.3.1-Diplomacy.calpatch)，约 27 MB。新玩家或提示基础文件不一致时，选「下载完整包」安装 [第 9 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-Mods-v9-Coop-v0.1.9.calpack)。两个包选一个即可，不用解压。
+1. 房主先备份存档，所有人退出游戏、服务器和官方启动器。用助手检查更新，或下载 [助手 v0.9.1](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-v0.9.1.zip) 解压运行。
+2. 已用同系列第 5 至 9 版的玩家，在「导入整合包」选 [第 10 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-R10-CoopChinese-v1.3.2-Diplomacy.calpatch)，约 27 MB。新玩家或提示基础文件不一致时，选「下载完整包」安装 [第 10 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-Mods-v10-Coop-v0.1.9.calpack)。两个包选一个即可，不用解压。
 
 ### 这次改了什么
 
 - **联机助手** 在「联机房间 → 外交设置」调整信使时间、费用、遇袭和人物限制，也可改战报、战争疲劳、结盟及宣战规则。设置保存在本机，改动前自动备份原文件。开启战争疲劳会改变议和与战争结果，先与房主商量好。所属王国交战期间，开启战争疲劳和地图战报才能看见对应面板。
-- **CoopChinese v1.3.1** 针对信使抵达后进入城镇或城堡场景失败的问题，改走原有野外对话流程。对话时由服务器暂停全房间的大地图时间，最后一人结束后按原速度恢复。保留手动暂停，掉线会解除对话占用。只更新助手不会装上补丁。
+- **CoopChinese v1.3.2** 针对信使抵达后进入城镇或城堡场景失败的问题，改走原有野外对话流程。对话时由服务器暂停全房间的大地图时间，最后一人结束后按原速度恢复。保留手动暂停，掉线会解除对话占用。只更新助手不会装上补丁。
 - **整合包** 面向骑砍 2 v1.5.7 和 Coop v0.1.9。保留独立经验倍率、同伴和家族部队支数调整。更新包带原版 Diplomacy v1.5.7 和 UIExtenderEx v3.0.3，兼容不同版本的界面缓存。房主、服务端和所有成员都要用同一套模组，重新开服。只用旧档副本试玩。
 - **验证范围** 已离线验证信使分支、COOP 消息和时间广播、并发对话、断线和重复导入。尚未双人实机验证，仍需核对对话归属、金币同步和读档。
 
