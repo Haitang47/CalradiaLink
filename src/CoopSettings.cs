@@ -176,7 +176,7 @@ namespace CalradiaLink
 
         public static readonly CoopSetting[] Rules =
         {
-            N("battleSize", "战斗规模", 200, 1000, 1000, "双方加起来最多多少人上场。打仗卡就调小"),
+            N("battleSize", "战斗规模", 200, 1000, 1000, "双方同时上场的人数。点左边的按钮可降至 300 人，保存后下次开服生效。"),
             B("fastForwardEnabled", "modOptions", "允许快进", "允许", "不允许", true),
             B("allowClientTimeControls", "modOptions", "谁能暂停 / 快进", "所有人都能", "只有房主（服务器）", true),
             B("autoPauseEnabled", "modOptions", "大家都在忙时自动暂停", "开", "关", true, "所有人都在打仗、在城里或者在战后界面时暂停"),
@@ -307,7 +307,7 @@ namespace CalradiaLink
             IncludeClan=new CheckBox { Text="同伴和家人也使用玩家倍率", AutoSize=true, Checked=previousXp.IncludeClanHeroes, Location=new Point(Px(16),y) };
             body.Controls.Add(IncludeClan);
             y+=Px(30);
-            body.Controls.Add(new Label { Text="需要 CoopChinese v1.3.0。保存后下次开服生效。开服中可在服务器控制台输入 coopchinese.xp_rate 3 3。",
+            body.Controls.Add(new Label { Text="需要 CoopChinese v1.3.0 或更高版本。保存后下次开服生效。也可在服务器控制台输入 coopchinese.xp_rate 3 3。",
                 AutoSize=false, Size=ScaledSize(800,45), ForeColor=Theme.TextMuted, Location=new Point(Px(16),y) });
             return y + Px(49);
         }
@@ -341,6 +341,15 @@ namespace CalradiaLink
                     var n = new NumericUpDown { Minimum = s.Min, Maximum = s.Max, Width = Px(120), Location = new Point(Px(210), y) };
                     n.Value = decimal.TryParse(shown, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? Math.Max(s.Min, Math.Min(s.Max, v)) : decimal.Parse(s.Default, CultureInfo.InvariantCulture);
                     input = n;
+                    if (s.Key == "battleSize")
+                    {
+                        var reduce = Btn("降至 300 人", () => n.Value = Math.Min(n.Value, 300m));
+                        reduce.Name = "ReduceBattleSize";
+                        reduce.Location = new Point(Px(346), y);
+                        reduce.Enabled = n.Value > 300;
+                        n.ValueChanged += (sender, args) => reduce.Enabled = n.Value > 300;
+                        body.Controls.Add(reduce);
+                    }
                 }
                 else
                 {

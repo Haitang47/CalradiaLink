@@ -72,6 +72,8 @@ namespace CalradiaLink
         ComboBox cboMode, cboHost;
         Label lblHostAddr, lblHostHint;
         Button btnCopySteamId, btnCopyCoopAddr, btnCopyCoopPwd;
+        Button btnRoomLaunch, btnGameLaunch;
+        bool rejoining;
         RadioButton rbHost, rbMember;
         CheckBox chkWriteLauncher, chkAutoConnect;
         RadioButton rbPlayOnline, rbPlaySingle;
@@ -306,7 +308,12 @@ namespace CalradiaLink
             btnCopyCoopPwd = Btn("复制 Coop 密码", CopyCoopPassword);
             btnBackups = Btn("存档备份", ShowBackups);
             btnCoopSettings = Btn("服务器设置", ShowCoopSettings);
-            var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, BusyBtn("启动骑砍2", () => { tabs.SelectedIndex = 2; Launch(); }, false),
+            btnRoomLaunch = BusyBtn("启动骑砍2", () => {
+                if (CanReopen) { ReopenClient(); return; }
+                tabs.SelectedIndex = 2;
+                Launch();
+            }, false);
+            var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, btnRoomLaunch,
                 Btn("联机体检", ShowCheckup), btnBackups, btnCoopSettings);
             Theme.CollapseWhenEmpty(lblCoopDetail);
             var coopCard = new Card("Coop 服务器", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
@@ -502,7 +509,7 @@ namespace CalradiaLink
                 Text = "同步到官方启动器，接受 Steam 邀请时沿用这套模组",
                 AutoSize = true, Margin = Gap(0, 8, 3, 0), ForeColor = Theme.TextMuted,
             };
-            var launch = BusyBtn("启动骑砍2", Launch, true);
+            var launch = btnGameLaunch = BusyBtn("启动骑砍2", Launch, true);
             launch.Font = Theme.Big;
             launch.Padding = Gap(26, 6, 26, 6);
             launch.MinimumSize = ScaledSize(0, 42);
@@ -1261,7 +1268,11 @@ namespace CalradiaLink
                 try { st = CoopServerProbe.Find(g); }
                 catch { }
                 finally { Interlocked.Exchange(ref coopProbeBusy, 0); }
-                UI(() => { ApplyCoopLocal(st); MaybeScanSaves(); });
+                UI(() => {
+                    if (!ReferenceEquals(g, game) || !rbHost.Checked || CoopProbePaused) return;
+                    ApplyCoopLocal(st);
+                    MaybeScanSaves();
+                });
             });
         }
 
@@ -1270,7 +1281,8 @@ namespace CalradiaLink
             var old = coopLocal;
             coopLocal = st;
             bool changed = (old == null) != (st == null)
-                || old != null && (old.Ready != st.Ready || old.Save != st.Save || old.Password != st.Password || old.Visibility != st.Visibility);
+                || old != null && (old.Ready != st.Ready || old.Save != st.Save || old.Password != st.Password || old.Visibility != st.Visibility
+                    || old.Pid != st.Pid || old.CanReopen != st.CanReopen || old.HasClientOrLauncher != st.HasClientOrLauncher);
             if (!changed) return;
             if (st != null && st.Ready && (old == null || !old.Ready))
                 Log.Info($"你的 Coop 服务器开好了（存档 {st.Save}，UDP {CoopSupport.DirectPort}）" + (connected ? "，房间里的成员会收到提醒" : ""));
@@ -1386,6 +1398,15 @@ namespace CalradiaLink
             }
             if (game != null && CoopSupport.Copies(idx).Count == 0)
                 steps = "点左侧「下载完整包」，或在右上角导入已有的 .calpack 文件。";
+            if (host && coopLocal?.Ready == true && (CanReopen || rejoining))
+            {
+                bool manual = ClientRejoin.Mode(coopLocal, idx) == JoinMode.Manual;
+                state = rejoining ? "●  正在重开客户端" : "●  服务器在线，客户端已退出";
+                steps = manual
+                    ? "当前中文补丁需手动加入。重开后选「加入联机沙盒 → 直接连接」，填 " + ClientRejoin.Endpoint + " 和 Coop 密码。"
+                    : "按服务器的模组顺序重开客户端，进入主菜单后自动连回本局。队友无需退出。";
+            }
+            RefreshLaunchButtons();
             lblCoopState.Text = state;
             lblCoopState.ForeColor = color;
             lblCoopDetail.Text = detail;
@@ -1872,6 +1893,19 @@ namespace CalradiaLink
             }
 
             var items = Checkup.Evaluate(i);
+            if (bannerlordExe != null)
+            {
+                var battle = BattleCheck.Read(Path.GetDirectoryName(bannerlordExe));
+                if (battle != null)
+                {
+                    if (i.IsHost && battle.Level == CheckLevel.Warn)
+                    {
+                        battle.ActionText = "服务器设置";
+                        battle.Action = ShowCoopSettings;
+                    }
+                    items.Insert(0, battle);
+                }
+            }
             foreach (var it in items)
             {
                 if (it.Title == "防火墙" && it.Level == CheckLevel.Fail && i.IsAdmin && bannerlordExe != null)
@@ -2736,11 +2770,51 @@ namespace CalradiaLink
             UpdateGameAddrHint();
         }
 
+        bool CanReopen => rbHost.Checked && coopLocal?.CanReopen == true;
+        internal string LaunchCaptionForTest => btnRoomLaunch?.Text;
+
+        void RefreshLaunchButtons()
+        {
+            string caption = rejoining ? "正在重开…" : !CanReopen ? "启动骑砍2" :
+                ClientRejoin.Mode(coopLocal, idx) == JoinMode.Manual ? "重开客户端" : "重开并重连";
+            if (btnRoomLaunch != null) btnRoomLaunch.Text = caption;
+            if (btnGameLaunch != null) btnGameLaunch.Text = PlaySingle ? "启动骑砍2" : caption;
+        }
+
+        async void ReopenClient()
+        {
+            if (busy || rejoining || game == null || !CanReopen) return;
+            var currentGame = game;
+            int expectedPid = coopLocal.Pid;
+            rejoining = true;
+            ShowCoopCard();
+            SetStatus("正在核对本机服务器和模组，请保留助手和服务器窗口。");
+            try
+            {
+                string status = await Task.Run(() => ClientRejoin.Start(currentGame, expectedPid));
+                if (IsDisposed || Disposing) return;
+                Log.Info(status);
+                SetStatus(status);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || Disposing) return;
+                Log.Info("重开客户端未完成：" + ex.GetType().Name);
+                SetStatus("请确认客户端是否打开。可从游戏主菜单直接连接 " + ClientRejoin.Endpoint + "。");
+            }
+            finally
+            {
+                rejoining = false;
+                if (!IsDisposed && !Disposing) { ShowCoopCard(); ProbeCoop(); }
+            }
+        }
+
         void Launch()
         {
-            if (game == null || busy) return;
+            if (game == null || busy || rejoining) return;
+            if (!PlaySingle && CanReopen) { ReopenClient(); return; }
             SaveFields();
-            if (GameLauncher.IsRunning(game)) { MessageBox.Show(this, "骑砍2或它的官方启动器已经开着了，先关掉再从助手启动。", AppInfo.Name); return; }
+            if (GameLauncher.IsRunning(game)) { MessageBox.Show(this, "骑砍2或官方启动器已打开。如果只剩本机服务器，请保留服务器窗口，回「联机房间」选择「创建房间」，等几秒再点重开按钮。", AppInfo.Name); return; }
             var order = CurrentOrder();
             var missing = order.Where(id => idx.Find(id) == null).ToList();
             if (missing.Count > 0)

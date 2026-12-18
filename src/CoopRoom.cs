@@ -18,6 +18,9 @@ namespace CalradiaLink
         public string Visibility { get; set; }
         public string Password { get; set; }
         public bool Ready { get; set; }
+        public string[] Modules { get; set; } = Array.Empty<string>();
+        public bool HasClientOrLauncher { get; set; }
+        public bool CanReopen => Ready && Pid > 0 && !HasClientOrLauncher && Modules.Length > 0;
 
         public string VisibilityText => VisibilityName(Visibility);
 
@@ -37,13 +40,26 @@ namespace CalradiaLink
         {
             if (string.IsNullOrEmpty(commandLine)) return null;
             var args = CommandLine.Split(commandLine);
-            if (!args.Any(a => a.Equals("/server", StringComparison.OrdinalIgnoreCase))) return null;
-            string Arg(string name)
+            bool server = false;
+            string save = null, visibility = null, password = "", order = null;
+            for (int i = 0; i < args.Count; i++)
             {
-                int i = args.FindIndex(a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
-                return i >= 0 && i + 1 < args.Count && !args[i + 1].StartsWith("/") ? args[i + 1] : null;
+                var arg = args[i];
+                switch (arg.ToLowerInvariant())
+                {
+                    case "/server": server = true; break;
+                    case "/coopsave": if (++i < args.Count) save = args[i]; break;
+                    case "/coopvisibility": if (++i < args.Count) visibility = args[i]; break;
+                    case "/coopowner": i++; break;
+                    case "/cooppassword": if (++i < args.Count) password = args[i]; break;
+                    default:
+                        if (arg.StartsWith("_MODULES_*", StringComparison.OrdinalIgnoreCase))
+                            order = order == null ? arg : "";
+                        break;
+                }
             }
-            return new CoopServerState { Save = Arg("/coopsave"), Visibility = Arg("/coopvisibility"), Password = Arg("/cooppassword") ?? "" };
+            return !server ? null : new CoopServerState { Save = save, Visibility = visibility, Password = password,
+                Modules = ClientRejoin.ParseModules(order) };
         }
     }
 
@@ -55,7 +71,7 @@ namespace CalradiaLink
             var procs = Process.GetProcessesByName("Bannerlord");
             if (procs.Length == 0) return null;
             foreach (var p in procs) p.Dispose();
-            string root = g == null ? null : Path.GetFullPath(g.Dir).TrimEnd('\\') + "\\";
+            string expected = g == null ? null : Path.GetFullPath(Path.Combine(g.BinDir, "Bannerlord.exe"));
             try
             {
                 using (var s = new ManagementObjectSearcher("SELECT ProcessId, CommandLine, ExecutablePath FROM Win32_Process WHERE Name='Bannerlord.exe'"))
@@ -65,12 +81,13 @@ namespace CalradiaLink
                     {
                         using (o)
                         {
+                            string exe = o["ExecutablePath"] as string;
+                            if (expected != null && !string.Equals(exe, expected, StringComparison.OrdinalIgnoreCase)) continue;
                             var st = CoopServerState.Parse(o["CommandLine"] as string);
                             if (st == null) continue;
-                            string exe = o["ExecutablePath"] as string;
-                            if (root != null && exe != null && !exe.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
                             st.Pid = Convert.ToInt32(o["ProcessId"]);
                             st.Ready = UdpPorts(st.Pid).Contains(CoopSupport.DirectPort);
+                            st.HasClientOrLauncher = GameLauncher.IsRunning(g, st.Pid);
                             return st;
                         }
                     }

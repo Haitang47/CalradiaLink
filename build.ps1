@@ -18,7 +18,7 @@ if ($Test) {
   $testOut = Join-Path $root 'testbin'
   New-Item -ItemType Directory -Force $testOut | Out-Null
   $tsrc = $src | Where-Object { $_ -notmatch '\\Program\.cs$' }
-  & $csc @common /target:exe "/win32manifest:$root\app.manifest" "/out:$testOut\Harness.exe" @tsrc (Join-Path $root 'tests\Harness.cs')
+  & $csc @common /target:exe "/win32manifest:$root\app.manifest" "/out:$testOut\Harness.exe" @tsrc (Join-Path $root 'tests\Harness.cs') (Join-Path $root 'companion\LocalRejoin.cs')
   if ($LASTEXITCODE -ne 0) { throw "测试程序编译失败" }
 }
 Write-Host "OK -> $out\CalradiaLink.exe"

@@ -4,15 +4,20 @@
 
 ## 下载与安装
 
-**第 11 版回到加入信使之前的第 7 版模组组合。** 移除 Diplomacy 和信使，撤下战争疲劳战报、外交设置以及对话自动暂停。联机对话时请手动暂停。
+**v0.9.3 配套第 12 版整合包。** 适用于骑砍 2 v1.5.7 和 Bannerlord Co-op v0.1.9。
 
-- **保留** CoopChinese v1.3.0。玩家当族长的家族可带 999 名同伴、派 99 支部队，单支人数不变。玩家技能和士兵经验仍可分别设置，1 倍为原速。已有房主设置保持不变。
-- **老玩家** 房主先备份存档，所有人退出游戏及服务器。助手 v0.9.0 及以上可以直接在「导入整合包」选择 [第 11 版回退包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.2/CalradiaLink-R11-Rollback-NoMessenger.calpatch)，约 14 MB。导入会将 Diplomacy 移出加载顺序，朋友电脑上的旧模组文件可能仍在，请勿手动勾回。
-- **新玩家** 解压 [联机助手 v0.9.2](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.2/CalradiaLink-v0.9.2.zip)，点「下载完整包」，或手动导入 [第 11 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.2/CalradiaLink-Mods-v11-Coop-v0.1.9.calpack)。游戏本体需另行安装。
-- **开服前** 核对全员均为第 11 版，使用安装 Diplomacy 之前的存档副本。已用外交模组保存的进度不保证能正常读入，请保留原档。同一套配置中不要混用第 8 至 10 版与第 11 版。
-- 已验证本机启动、旧助手从第 10 版回退、重复导入和加载顺序。未做双人进档验证。
+- **房主可一键重连**。只剩本机服务器在线时，「联机房间」会显示「重开并重连」。点击后保持助手开启，客户端按服务器的模组顺序启动，并在主菜单请求直连。其他人可以继续游戏。
+- **联机体检新增战场同步**。双方分别打开体检，可查看最近多人战场的接收频率上限、单位数、本机帧率和排队时间。只读取本机日志中的采样值，缺少多人采样时不显示此项。
+- **战斗规模可一键降至 300 人**。房主在「服务器设置 → 联机规则」里选择并保存，下次开服生效。不会自动改变现有配置。遇到瞬移可先试双方同时进场，再对比小规模战斗。
+- 保留同伴上限 999、家族部队支数上限 99、玩家和士兵独立经验倍率。未恢复 Diplomacy、信使或对话自动暂停。
 
-适用于骑砍 2 v1.5.7 和 Bannerlord Coop v0.1.9。房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。
+### 更新步骤
+
+1. 房主先存档并备份，所有人退出游戏及官方启动器，房主再关闭服务器。助手可点「检查更新」，也可下载[助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.3/CalradiaLink-v0.9.3.zip)。
+2. 已装第 11 版的玩家都点「导入整合包」，选择[第 12 版小更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.3/CalradiaLink-R12-CoopChinese-v1.3.4.calpatch)，只更新 CoopChinese 至 v1.3.4。新玩家或模组校验不一致时使用「下载完整包」或[第 12 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.3/CalradiaLink-Mods-v12-Coop-v0.1.9.calpack)。模组包不用解压。
+3. 全员核对中文补丁版本后开服。以后只有房主客户端退出时，保留服务器，在「创建房间」身份下等几秒后点「重开并重连」。有密码的旧补丁只能重开客户端并手动加入。自动连接未完成时可选「加入联机沙盒 → 直接连接」，输入 `127.0.0.1:4200` 和当前 Coop 密码。
+
+已验证双进程模拟重连、游戏接口、增量导入与重复导入。未在真实双人对局中测试断线重连。战场体检用于排查同步降频，无法单独确认命中延迟的原因。
 
 ![联机房间](docs/screenshot-member.png)
 

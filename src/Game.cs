@@ -508,17 +508,24 @@ namespace CalradiaLink
         public static string Args(IEnumerable<string> order) => "/singleplayer _MODULES_*" + string.Join("*", order) + "*_MODULES_";
 
         /// <summary>这个游戏目录下的骑砍2或官方启动器是否在运行（给了 g 就只看这个目录里的进程）。</summary>
-        public static bool IsRunning(GameInfo g = null)
+        public static bool IsRunning(GameInfo g = null, int exceptServerPid = 0)
         {
             string root = g == null ? null : Path.GetFullPath(g.Dir).TrimEnd('\\') + "\\";
             foreach (var n in new[] { "Bannerlord", "Bannerlord.BLSE.Standalone", "Bannerlord.Native", "TaleWorlds.MountAndBlade.Launcher" })
+            {
+                bool found = false;
                 foreach (var p in Process.GetProcessesByName(n))
+                using (p)
                 {
-                    if (root == null) return true;
+                    if (found) continue;
+                    if (exceptServerPid > 0 && p.Id == exceptServerPid && n == "Bannerlord") continue;
+                    if (root == null) { found = true; continue; }
                     string path = null;
                     try { path = p.MainModule.FileName; } catch { }
-                    if (path == null || path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return true; // 读不到路径时按「在运行」处理
+                    found = path == null || path.StartsWith(root, StringComparison.OrdinalIgnoreCase); // 读不到路径时按「在运行」处理
                 }
+                if (found) return true;
+            }
             return false;
         }
 

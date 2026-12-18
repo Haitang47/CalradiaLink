@@ -28,6 +28,7 @@ namespace CalradiaLink
         static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
+            if (args.Length > 0 && args[0] == "--rejoin-test-child") return RejoinTestChild();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (args.Length > 3 && args[2] == "--ui-only") UiMetrics.SetTestDpi(int.Parse(args[3]));
@@ -46,6 +47,7 @@ namespace CalradiaLink
             realCoopCfgPrint = File.Exists(realCoopCfg) ? Sha256File(realCoopCfg) : "";
             CoopConfigFile.PathOverride = Path.Combine(root, "coopdata", "mod-config.json");
             string realGame = args[1];
+            if (args.Length > 2 && args[2] == "--rejoin-only") { RejoinTests(realGame); return failures; }
             Log.Line += s => Console.WriteLine("    " + s);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) => { failures++; Console.WriteLine("  [失败] 界面异常：" + e.Exception); };
@@ -750,6 +752,10 @@ namespace CalradiaLink
                         var startPts = new SaveBackup().List();
                         Check(startPts.Count == 1 && startPts[0].Reason == "start" && startPts[0].HasJson, "房主开了 Coop 服务器：自动备份了开服前的存档（连同角色归属 .json）");
                         Check(f.CoopCardText.Contains("你的 Coop 服务器开好了") && f.CoopCardText.Contains("save004"), "房主开了 Coop 服务器：联机页显示「开好了」和存档名");
+                        f.ApplyCoopLocal(new CoopServerState { Pid=12345, Save="save004", Ready=true, Modules=new[]{"Native","Coop"} });
+                        Check(f.CoopCardText.Contains("客户端已退出") && f.LaunchCaptionForTest=="重开并重连", "只剩服务器时出现重连入口");
+                        f.ApplyCoopLocal(new CoopServerState { Pid=12345, Save="save004", Ready=true, HasClientOrLauncher=true, Modules=new[]{"Native","Coop"} });
+                        Check(!f.CoopCardText.Contains("客户端已退出") && f.LaunchCaptionForTest=="启动骑砍2", "客户端已启动时重连入口复原");
                     }
                     else
                     {
@@ -884,6 +890,77 @@ namespace CalradiaLink
             return failures == 0 ? 0 : 1;
         }
 
+        // Use a separate test process and a simulated menu. Never start Bannerlord or join a live server.
+        const string DummyPassword = "本机 a b / 42";
+        sealed class TestMenu : IDisposable
+        {
+            public TestMenu() {}
+            public string Ip { get; set; }
+            public string Password { get; set; }
+            public void ActionConnect()
+            {
+                if (Ip != "127.0.0.1:4200" || Password != DummyPassword) throw new InvalidOperationException();
+            }
+            public void Dispose() {}
+        }
+
+        static int RejoinTestChild()
+        {
+            string id = Environment.GetEnvironmentVariable(ClientRejoin.RequestId);
+            if (CoopChinese.LocalRejoin.TakeRequest() == null || CoopChinese.LocalRejoin.TakeRequest() != null) return 2;
+            using (var invitation = CoopChinese.LocalRejoin.Receive(id))
+            {
+                if (invitation == null) return 3;
+                CoopChinese.LocalRejoin.Connect(typeof(TestMenu), invitation.Value);
+                invitation.Acknowledge();
+            }
+            return 0;
+        }
+
+        static void RejoinTests(string realGame)
+        {
+            string row = " INF Source] [MovementRate] profile=\"Battle\" controllers=2 agents=537 receiverCapHz=60 peerCapHz=10 peerCapSource=PRIVATE_VALUE fps=74.9 receiverQueueMs=18.5 ";
+            var report = BattleCheck.Analyze(new[] {"[(1) 23:59:59" + row, "[(1) 00:00:00" + row, "[(1) 00:00:01" + row.Replace("controllers=2","controllers=1")});
+            Check(report != null && report.Level == CheckLevel.Warn && report.Detail.Contains("10 Hz") && !report.ToString().Contains("PRIVATE_VALUE") && report.Detail.Contains("2 次采样"), "跨午夜的多人低频采样，排除单人和对端标识");
+            var next = BattleCheck.Analyze(new[] {"[(1) 05:01:14" + row, "[(1) 05:01:15" + row, "[(1) 05:25:00" + row.Replace("peerCapHz=10","peerCapHz=null")});
+            Check(next != null && next.Level == CheckLevel.Info && next.Detail.Contains("1 次采样") && BattleCheck.Analyze(new[] { row, "" }) == null, "不同场次不混合，缺少对端采样不误报");
+            var localGame = GameLocator.Locate(realGame);
+            if (localGame != null) Console.WriteLine(BattleCheck.Read(localGame.BinDir)?.ToString());
+            const string order = "_MODULES_*Bannerlord.Harmony*Native*Sandbox*Coop*CoopChinese*_MODULES_";
+            var s = CoopServerState.Parse("game /singleplayer /server " + order + " /coopsave \"test game\" /coopowner 11 /cooppassword \"" + DummyPassword + "\"");
+            var g = new GameInfo { Dir = Path.GetFullPath(".") };
+            var patch = new ModuleInfo { Id="CoopChinese", Version="v1.3.0" };
+            var idx = new ModuleIndex(new List<ModuleInfo> { patch });
+            s.Pid = 10;
+            Check(!s.CanReopen && s.Modules.Length==5 && s.Password==DummyPassword, "加载中不重开，参数解析正确");
+            s.Ready = true;
+            Check(s.CanReopen && ClientRejoin.Mode(s, idx)==JoinMode.Manual, "旧版有密码时明确提示手动加入");
+            s.HasClientOrLauncher = true;
+            Check(!s.CanReopen, "客户端或官方启动器存在时不重复启动");
+            s.HasClientOrLauncher = false;
+            patch.Version = "v1.3.4";
+            Check(ClientRejoin.Mode(s, idx)==JoinMode.Companion && ClientRejoin.Prepare(g,s,JoinMode.Companion).Arguments=="/singleplayer "+order,
+                "带密码时只传模组顺序，无密码、存档、开服参数");
+            s.Password = "";
+            patch.Version = "v1.3.0";
+            Check(ClientRejoin.Mode(s, idx)==JoinMode.Native && ClientRejoin.Prepare(g,s,JoinMode.Native).Arguments.EndsWith(" /autoconnect 127.0.0.1:4200"),
+                "无密码旧版使用 COOP 自带自动加入");
+            Check(ClientRejoin.ParseModules(order.Replace("Coop*","Coop*Coop*")).Length==0 &&
+                  ClientRejoin.ParseModules(order.Replace("Native","foo")).Length==0 &&
+                  ClientRejoin.ParseModules(order.Replace("Sandbox","a /server")).Length==0 &&
+                  ClientRejoin.ParseModules("").Length==0, "缺失、重复或非法模组参数不能启动");
+            var child = new ProcessStartInfo(Application.ExecutablePath, "--rejoin-test-child") { UseShellExecute=false, CreateNoWindow=true };
+            bool result = ClientRejoin.StartWithBridge(child, () => DummyPassword, TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            Check(result && !child.Arguments.Contains(DummyPassword) && !child.EnvironmentVariables.Values.Cast<string>().Contains(DummyPassword),
+                "独立进程仅接收一次本机连接请求，正确传入直连菜单，命令行及环境变量不含密码");
+            Check(!ClientRejoin.StartWithBridge(child, () => null, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(),
+                "服务器已经变化时不交付连接信息");
+            var real = GameLocator.Locate(realGame);
+            var current = real == null ? null : CoopServerProbe.Find(real);
+            if (current != null)
+                Console.WriteLine($"只读检测：服务器 {current.Pid}，就绪 {current.Ready}，模组 {current.Modules.Length}，检测到其他窗口 {current.HasClientOrLauncher}，允许重开 {current.CanReopen}");
+        }
+
         /// <summary>Coop 通道：认出 Coop 服务器进程、看端口、整合包改动说明。</summary>
         static void CoopChannelSteps(string root)
         {
@@ -1015,6 +1092,13 @@ namespace CalradiaLink
                       && after.Get("combatAIDifficulty") == "\"Realistic\"" && after.Get("battleDeath") == "\"Easy\"" && after.Get("clanMemberDeathChance") == null,
                     "设置窗口：只写改过的项（" + string.Join("；", ch) + "）");
                 Check(form.SaveChanges().Count == 0, "设置窗口：没改动就不写文件");
+                var reduce = (Button)form.Controls.Find("ReduceBattleSize", true).Single();
+                var previous = Sha256File(uiPath);
+                reduce.PerformClick();
+                Check(!reduce.Enabled && previous == Sha256File(uiPath) && form.SaveChanges().Count == 1 && CoopConfigFile.Load().Get("battleSize") == "300", "战斗规模快捷调整只在点保存时生效");
+                form.SetValue("battleSize", "200");
+                Check(!reduce.Enabled, "小规模时不自动增加人数");
+                form.SetValue("battleSize", "300");
                 var configHash=Sha256File(uiPath);
                 form.PlayerRate.SelectedIndex=2;
                 form.SoldierRate.SelectedIndex=3;
