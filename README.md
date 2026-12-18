@@ -4,37 +4,21 @@
 
 ## 下载与安装
 
-| 文件 | 用途 |
-| --- | --- |
-| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-v0.9.1.zip) | 解压到独立文件夹，运行 CalradiaLink.exe |
-| [第 10 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-Mods-v10-Coop-v0.1.9.calpack) | 初次安装，含 Coop、中文补丁、外交和其他模组 |
-| [第 10 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-R10-CoopChinese-v1.3.2-Diplomacy.calpatch) | 同系列第 5 至 9 版可直接升级，约 27 MB |
+**第 11 版回到加入信使之前的第 7 版模组组合。** 移除 Diplomacy 和信使，撤下战争疲劳战报、外交设置以及对话自动暂停。联机对话时请手动暂停。
 
-**第 10 版修复启动报错**  解决第 9 版在扫描 CoopChinese 时找不到 Common.dll 的问题。已用整套模组正常启动到主菜单。助手 v0.9.1 可以继续使用，房主和成员都要导入第 10 版。
+- **保留** CoopChinese v1.3.0。玩家当族长的家族可带 999 名同伴、派 99 支部队，单支人数不变。玩家技能和士兵经验仍可分别设置，1 倍为原速。已有房主设置保持不变。
+- **老玩家** 房主先备份存档，所有人退出游戏及服务器。助手 v0.9.0 及以上可以直接在「导入整合包」选择 [第 11 版回退包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.2/CalradiaLink-R11-Rollback-NoMessenger.calpatch)，约 14 MB。导入会将 Diplomacy 移出加载顺序，朋友电脑上的旧模组文件可能仍在，请勿手动勾回。
+- **新玩家** 解压 [联机助手 v0.9.2](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.2/CalradiaLink-v0.9.2.zip)，点「下载完整包」，或手动导入 [第 11 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.2/CalradiaLink-Mods-v11-Coop-v0.1.9.calpack)。游戏本体需另行安装。
+- **开服前** 核对全员均为第 11 版，使用安装 Diplomacy 之前的存档副本。已用外交模组保存的进度不保证能正常读入，请保留原档。同一套配置中不要混用第 8 至 10 版与第 11 版。
+- 已验证本机启动、旧助手从第 10 版回退、重复导入和加载顺序。未做双人进档验证。
 
-### 怎么更新
-
-1. 房主先备份存档，所有人退出游戏、服务器和官方启动器。用助手检查更新，或下载 [助手 v0.9.1](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-v0.9.1.zip) 解压运行。
-2. 已用同系列第 5 至 9 版的玩家，在「导入整合包」选 [第 10 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-R10-CoopChinese-v1.3.2-Diplomacy.calpatch)，约 27 MB。新玩家或提示基础文件不一致时，选「下载完整包」安装 [第 10 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1-r10/CalradiaLink-Mods-v10-Coop-v0.1.9.calpack)。两个包选一个即可，不用解压。
-
-### 这次改了什么
-
-- **联机助手** 在「联机房间 → 外交设置」调整信使时间、费用、遇袭和人物限制，也可改战报、战争疲劳、结盟及宣战规则。设置保存在本机，改动前自动备份原文件。开启战争疲劳会改变议和与战争结果，先与房主商量好。所属王国交战期间，开启战争疲劳和地图战报才能看见对应面板。
-- **CoopChinese v1.3.2** 针对信使抵达后进入城镇或城堡场景失败的问题，改走原有野外对话流程。对话时由服务器暂停全房间的大地图时间，最后一人结束后按原速度恢复。保留手动暂停，掉线会解除对话占用。只更新助手不会装上补丁。
-- **整合包** 面向骑砍 2 v1.5.7 和 Coop v0.1.9。保留独立经验倍率、同伴和家族部队支数调整。更新包带原版 Diplomacy v1.5.7 和 UIExtenderEx v3.0.3，兼容不同版本的界面缓存。房主、服务端和所有成员都要用同一套模组，重新开服。只用旧档副本试玩。
-- **验证范围** 已离线验证信使分支、COOP 消息和时间广播、并发对话、断线和重复导入。尚未双人实机验证，仍需核对对话归属、金币同步和读档。
-
-进游戏后，房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。游戏本体需另行安装。直接从助手下载时会核对 GitHub 附件的 SHA256，导入后清理临时包。
+适用于骑砍 2 v1.5.7 和 Bannerlord Coop v0.1.9。房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。
 
 ![联机房间](docs/screenshot-member.png)
 
-## 经验和信使
+## 经验倍率
 
 默认经验为 1 倍。房主在「服务器设置」选择 1、2、3、5 或 10 倍，保存后重新开服。也可在服务器控制台输入 `coopchinese.xp_rate 3` 同时调到 3 倍，输入 `coopchinese.xp_rate 2 5` 将玩家与士兵分别调到 2 倍、5 倍，省略参数可查看当前值。只有房主需要改设置，调整后不必重发更新包。玩家技能仍受学习上限影响。个人设置保存在文档下的 Mount and Blade II Bannerlord/CoopData/CoopChinese.json。
-
-按 N 进入百科，找到一名已知的领主或贵族，点「派遣信使」，回到陆地大地图等待抵达。可在模组选项的 Diplomacy 信使栏目调整时间和费用。若打算移除外交模组，请恢复到启用之前的存档副本。
-
-[Diplomacy v1.5.7](https://github.com/DiplomacyTeam/Bannerlord.Diplomacy/releases/tag/v1.5.7) 由 DiplomacyTeam 及贡献者开发，源自 Katarn2000x 的 DiplomacyFixes。整合包内的 Diplomacy 保持原版文件，兼容修复由 CoopChinese 单独提供，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，限非商业用途。其他模组归各原作者所有。分享前请确认对应授权，尤其是 [Bannerlord Coop 许可](https://github.com/Bannerlord-Coop-Team/BannerlordCoop/blob/v0.1.9/LICENSE)。
 
 ## 只发新增的模组（更新包）
 
