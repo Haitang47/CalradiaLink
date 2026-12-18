@@ -66,19 +66,76 @@ namespace CalradiaLink
             client.Download(mod, files, stagingDir, progress);
     }
 
-    /// <summary>从导出的整合包文件（.calpack，其实是 zip）里取文件。</summary>
+    /// <summary>从导出的整合包文件（.calpack）或更新包（.calpatch）里取文件。两种都是 zip。</summary>
     public class ZipFetcher : IFileFetcher, IDisposable
     {
         readonly ZipArchive zip;
-        public ZipFetcher(string path) { zip = ZipFile.OpenRead(path); }
+        /// <summary>更新包的说明；完整包是 null。</summary>
+        public UpdatePack Update { get; }
 
-        public static Modpack ReadManifest(string path)
+        public ZipFetcher(string path)
+        {
+            zip = ZipFile.OpenRead(path);
+            try { Update = ReadUpdate(zip); }
+            catch { zip.Dispose(); throw; }
+        }
+
+        public static Modpack ReadManifest(string path) => ReadManifest(path, out _);
+
+        /// <summary>读清单。是更新包时 update 不为 null，返回的是它带的完整新清单。</summary>
+        public static Modpack ReadManifest(string path, out UpdatePack update)
         {
             using (var z = ZipFile.OpenRead(path))
             {
+                update = ReadUpdate(z);
+                if (update != null) return update.Pack;
                 var e = z.GetEntry("modpack.json") ?? throw new InvalidDataException("这不是整合包文件（里面没有 modpack.json）");
-                using (var sr = new StreamReader(e.Open(), Encoding.UTF8)) return Json.Deserialize<Modpack>(sr.ReadToEnd());
+                return Json.Deserialize<Modpack>(ReadText(e));
             }
+        }
+
+        static UpdatePack ReadUpdate(ZipArchive z)
+        {
+            var e = z.GetEntry(UpdatePack.Entry);
+            if (e == null) return null;
+            var u = Json.Deserialize<UpdatePack>(ReadText(e));
+            if (u?.Pack == null) throw new InvalidDataException("更新包损坏（里面没有清单）");
+            if (z.GetEntry("modpack.json") != null || u.Mods == null || u.Pack.Mods == null ||
+                u.Format < 1 || u.Mods.Distinct(StringComparer.OrdinalIgnoreCase).Count() != u.Mods.Count ||
+                u.Mods.Any(id => string.IsNullOrWhiteSpace(id) || u.Pack.FindMod(id)?.SelfInstall != false))
+                throw new InvalidDataException("更新包清单无效，请让房主重新导出。");
+            if (u.Format > UpdatePack.CurrentFormat) throw new InvalidDataException("这个更新包是新版助手做的，请先更新助手。");
+            return u;
+        }
+
+        static string ReadText(ZipArchiveEntry e)
+        {
+            using (var sr = new StreamReader(e.Open(), Encoding.UTF8)) return sr.ReadToEnd();
+        }
+
+        internal static string EntryName(PackMod mod, PackFile f) => "mods/" + PathUtil.SafeName(mod.Id) + "/" + f.P;
+
+        /// <summary>要装的文件不在包里的模组。更新包只带部分模组，不在里面的必须本来就一致。</summary>
+        public List<ModPlan> Lacking(SyncPlan plan)
+        {
+            if (Update != null && plan.GameVersionMismatch)
+                throw new InvalidDataException("游戏版本不匹配，请先切换到 " + plan.Pack.GameVersion + "。");
+            if (Update != null && plan.Mods.Any(m => Update.Has(m.Mod.Id) && (m.ReplaceFolder || m.Local?.Official == true)))
+                throw new InvalidDataException("更新包目录与已有模组冲突，请先核对目录。");
+            // 即使某个未勾选的模组只多出一个文件，也不能用更新包把它删掉。
+            return plan.Mods.Where(m => (Update != null && !Update.Has(m.Mod.Id) && m.NeedsWork) ||
+                m.Download.Any(f => zip.GetEntry(EntryName(m.Mod, f)) == null)).ToList();
+        }
+
+        public string LackingText(List<ModPlan> lacking) => LackingText(Update, lacking);
+
+        public static string LackingText(UpdatePack update, List<ModPlan> lacking)
+        {
+            var names = lacking.Select(m => m.Mod.Name ?? m.Mod.Id).ToList();
+            string list = string.Join("、", names.Take(8)) + (names.Count > 8 ? $" 等 {names.Count} 个模组" : "");
+            if (update == null) return $"整合包文件不完整，缺少 {list} 的文件。请重新下载或导出。";
+            return (update.BaseRevision > 0 ? $"这个更新包是基于第 {update.BaseRevision} 版做的" : "这个更新包只带了部分模组的文件")
+                   + $"，你这里的 {list} 和它不一致。请先导入完整包或在线同步。";
         }
 
         public void Fetch(PackMod mod, List<PackFile> files, string stagingDir, Action<long> progress)
@@ -87,7 +144,7 @@ namespace CalradiaLink
             var buf = new byte[1 << 20];
             foreach (var f in files)
             {
-                var e = zip.GetEntry("mods/" + PathUtil.SafeName(mod.Id) + "/" + f.P)
+                var e = zip.GetEntry(EntryName(mod, f))
                         ?? throw new InvalidDataException($"整合包文件里缺少 {mod.Name}/{f.P}");
                 string target = PathUtil.SafeCombine(stagingDir, f.P);
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
@@ -256,6 +313,12 @@ namespace CalradiaLink
         public static void Apply(SyncPlan plan, GameInfo g, IFileFetcher fetcher, HashCache cache, Action<string> status, Action<long, long> progress)
         {
             if (GameLauncher.IsRunning(g)) throw new InvalidOperationException("骑砍2或它的官方启动器正在运行，先关掉再同步");
+            if (fetcher is ZipFetcher zf)
+            {
+                // 先确认要装的文件都在包里，免得装到一半才发现缺（更新包只带部分模组）
+                var lacking = zf.Lacking(plan);
+                if (lacking.Count > 0) throw new InvalidDataException(zf.LackingText(lacking));
+            }
             long total = Math.Max(1, plan.TotalBytes), done = 0;
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff");
             foreach (var mp in plan.Mods.Where(m => m.NeedsWork))
@@ -310,23 +373,46 @@ namespace CalradiaLink
             cache.Save();
         }
 
-        /// <summary>导出整合包文件（zip）：modpack.json + 每个模组的文件。可以发网盘、GitHub Release，别人导入即可。</summary>
-        public static void Export(Modpack pack, ModuleIndex idx, string path, HashCache cache, Action<string> status, Action<long, long> progress)
+        /// <summary>导出整合包文件（zip）：modpack.json + 每个模组的文件。可以发网盘、GitHub Release，别人导入即可。返回实际导出的清单。</summary>
+        public static Modpack Export(Modpack pack, ModuleIndex idx, string path, HashCache cache, Action<string> status, Action<long, long> progress)
         {
             pack = PackBuilder.ForExport(pack, idx, cache);
-            long total = Math.Max(1, pack.ModsSize()), done = 0;
+            WriteZip(pack, null, idx, path, cache, status, progress);
+            return pack;
+        }
+
+        /// <summary>
+        /// 导出更新包（.calpatch）：完整的新清单，但只放 modIds 这些模组的文件（各自安装的照样不放）。
+        /// 给已经装好第 baseRevision 版的朋友用；baseRevision = 0 表示不知道基于哪一版。
+        /// </summary>
+        public static UpdatePack ExportUpdate(Modpack pack, int baseRevision, IEnumerable<string> modIds, ModuleIndex idx, string path, HashCache cache,
+            Action<string> status, Action<long, long> progress)
+        {
+            pack = PackBuilder.ForExport(pack, idx, cache);
+            var ids = modIds?.ToList() ?? new List<string>();
+            var update = new UpdatePack { BaseRevision = Math.Max(0, baseRevision), CreatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Pack = pack };
+            foreach (var pm in pack.Mods)
+                if (!pm.SelfInstall && ids.Any(x => ModuleIndex.Eq(x, pm.Id))) update.Mods.Add(pm.Id);
+            WriteZip(pack, update, idx, path, cache, status, progress);
+            return update;
+        }
+
+        static void WriteZip(Modpack pack, UpdatePack update, ModuleIndex idx, string path, HashCache cache, Action<string> status, Action<long, long> progress)
+        {
+            // 各自安装的模组不打进文件；更新包只放选中的模组
+            var mods = pack.Mods.Where(pm => !pm.SelfInstall && (update == null || update.Has(pm.Id))).ToList();
+            long total = Math.Max(1, mods.Sum(pm => pm.Size)), done = 0;
             string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var fs = new FileStream(tmp, FileMode.Create))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
-                    var me = zip.CreateEntry("modpack.json");
-                    using (var sw = new StreamWriter(me.Open(), new UTF8Encoding(false))) sw.Write(Json.Serialize(pack, true));
+                    var me = zip.CreateEntry(update == null ? "modpack.json" : UpdatePack.Entry);
+                    using (var sw = new StreamWriter(me.Open(), new UTF8Encoding(false))) sw.Write(update == null ? Json.Serialize(pack, true) : Json.Serialize(update, true));
                     var buf = new byte[1 << 20];
-                    foreach (var pm in pack.Mods)
+                    foreach (var pm in mods)
                     {
-                        if (pm.SelfInstall) continue; // 各自安装的模组不打进整合包文件
                         var m = idx.Find(pm.Id) ?? throw new InvalidOperationException("本机找不到模组 " + pm.Name);
                         status?.Invoke("正在打包 " + pm.Name);
                         foreach (var f in pm.Files)
@@ -334,7 +420,7 @@ namespace CalradiaLink
                             string src = PathUtil.SafeCombine(m.Dir, f.P);
                             if (!File.Exists(src) || !string.Equals(cache.Get(src), f.H, StringComparison.OrdinalIgnoreCase))
                                 throw new InvalidOperationException($"{pm.Name}/{f.P} 和整合包清单不一致，请先同步或重新发布");
-                            var e = zip.CreateEntry("mods/" + PathUtil.SafeName(pm.Id) + "/" + f.P, CompressionLevel.Optimal);
+                            var e = zip.CreateEntry(ZipFetcher.EntryName(pm, f), CompressionLevel.Optimal);
                             using (var es = e.Open())
                             using (var rs = File.OpenRead(src))
                             {

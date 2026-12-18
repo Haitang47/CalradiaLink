@@ -21,6 +21,8 @@ namespace CalradiaLink
         public static string PackFile => Path.Combine(DataDir, "modpack.json");
         public static string HashCacheFile => Path.Combine(DataDir, "hashcache.json");
         public static string PendingDir => Path.Combine(DataDir, "pending");
+        /// <summary>发布、导出过的清单，做更新包时用来比对。</summary>
+        public static string SnapshotDir => Path.Combine(DataDir, "snapshots");
         public static string LogFile => Path.Combine(DataDir, "log.txt");
         public static string EasyTierDir => Path.Combine(AppDir, "easytier");
     }

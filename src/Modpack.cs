@@ -152,6 +152,84 @@ namespace CalradiaLink
     }
 
     /// <summary>
+    /// 更新包（.calpatch，其实是 zip）：update.json 里是完整的新清单，文件只放 Mods 列出的模组。
+    /// 故意不叫 modpack.json，旧版助手打开时会直接说「不是整合包文件」，不会装到一半。
+    /// </summary>
+    public class UpdatePack
+    {
+        public const string Entry = "update.json";
+        public const string Extension = ".calpatch";
+        public const int CurrentFormat = 1;
+
+        public int Format { get; set; } = CurrentFormat;
+        /// <summary>基于第几版做的（0 = 没有旧版本记录，房主自己勾的）。</summary>
+        public int BaseRevision { get; set; }
+        public string CreatedAt { get; set; }
+        /// <summary>包里带了文件的模组 Id。</summary>
+        public List<string> Mods { get; set; } = new List<string>();
+        public Modpack Pack { get; set; }
+
+        public bool Has(string id) => Mods.Any(x => ModuleIndex.Eq(x, id));
+        public string BaseText => BaseRevision > 0 ? $"第 {BaseRevision} 版" : "旧版本";
+    }
+
+    /// <summary>发布、导出时记下的清单。导出更新包时拿它和现在比，找出新增和改动的模组。</summary>
+    public class PackSnapshot
+    {
+        public string Kind { get; set; }      // publish / export / update
+        public string SavedAt { get; set; }
+        public Modpack Pack { get; set; }
+
+        public string KindText => Kind == "publish" ? "发布" : Kind == "update" ? "导出更新包" : "导出完整包";
+        public string Label => $"第 {Pack.Revision} 版（{KindText}，{SavedAt}）";
+    }
+
+    public static class PackSnapshots
+    {
+        public const int Keep = 20;
+        static long lastTicks;
+
+        /// <summary>记下一版清单。和最近一条一样就不重复记；只留最近 Keep 条。出错只写日志。</summary>
+        public static void Record(string dir, Modpack pack, string kind)
+        {
+            if (pack == null) return;
+            try
+            {
+                var last = List(dir, 1).FirstOrDefault();
+                if (last != null && last.Pack.Revision == pack.Revision && last.Pack.Name == pack.Name && last.Pack.ContentHash() == pack.ContentHash()) return;
+                var now = DateTime.Now;
+                var snap = new PackSnapshot { Kind = kind, SavedAt = kind == "publish" ? pack.PublishedAt ?? now.ToString("yyyy-MM-dd HH:mm") : now.ToString("yyyy-MM-dd HH:mm"), Pack = pack };
+                // 文件名按时间排序；同一毫秒里记两条（发布时先补记上一版）也要分得出先后
+                long t = lastTicks = Math.Max(now.Ticks, lastTicks + 1);
+                Json.Save(Path.Combine(dir, $"{new DateTime(t):yyyyMMdd-HHmmss-fffffff}-r{pack.Revision}-{kind}.json"), snap);
+                foreach (var old in Files(dir).Skip(Keep)) File.Delete(old);
+            }
+            catch (Exception ex) { Log.Warn("记录整合包版本失败：" + ex.Message); }
+        }
+
+        /// <summary>最近的在前面。</summary>
+        public static List<PackSnapshot> List(string dir, int max = Keep) =>
+            Files(dir).Take(max).Select(f => Json.Load<PackSnapshot>(f)).Where(s => s?.Pack != null).ToList();
+
+        static IEnumerable<string> Files(string dir) =>
+            Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json").OrderByDescending(f => Path.GetFileName(f), StringComparer.Ordinal) : Enumerable.Empty<string>();
+
+        /// <summary>可以当「朋友现在的版本」的记录：和 current 不一样的，最近的在前（默认用第一条）。</summary>
+        public static List<PackSnapshot> Bases(IEnumerable<PackSnapshot> all, Modpack current)
+        {
+            string now = current.ContentHash();
+            return all.Where(s => s.Pack.ContentHash() != now).ToList();
+        }
+
+        /// <summary>和 basePack 比，新加或文件有变化、要放进更新包的模组（各自安装的不算）。</summary>
+        public static List<PackMod> Changed(Modpack basePack, Modpack current) =>
+            current.Mods.Where(m => !m.SelfInstall && !Same(basePack?.FindMod(m.Id), m)).ToList();
+
+        public static bool Same(PackMod old, PackMod now) =>
+            old != null && !old.SelfInstall && string.Equals(old.Hash, now.Hash, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// 一次传多个文件的简单流格式：
     /// "CLB1" + 重复 [int32 路径字节数][路径 UTF-8][int64 大小][数据] + int32 0
     /// </summary>

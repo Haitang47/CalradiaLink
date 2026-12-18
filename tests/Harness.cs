@@ -309,6 +309,7 @@ namespace CalradiaLink
             using (var zf = new ZipFetcher(calpack)) Installer.Apply(iplan, third, zf, thirdCache, null, null);
             thirdIdx = ModuleScanner.Scan(third);
             Check(Installer.Plan(imported, third, thirdIdx, thirdCache).NeedCount == 0, "导入后全部一致");
+            UpdatePackSteps(root, real, officials);
 
             // ---------------------------------------------------------------
             Console.WriteLine("== 7. 写官方启动器设置（在副本上测）");
@@ -731,6 +732,8 @@ namespace CalradiaLink
                         FindCtl<Button>(f, b => b.Text == "下载完整包") != null &&
                         FindCtl<Button>(f, b => b.Text == "导入整合包") != null,
                         "窗口按钮、下载和导入入口可用");
+                    Check(FindCtl<Button>(f, b => b.Text == "导出整合包文件…") != null && FindCtl<Button>(f, b => b.Text == "导出更新包…") != null,
+                        "整合包页有「导出整合包文件…」和「导出更新包…」");
                     f.TestGameLabel("骑马与砍杀 2   v1.5.7    ·    23 个模块");
                     var tabs = FindTabs(f);
                     if (asHost)
@@ -1012,7 +1015,21 @@ namespace CalradiaLink
                       && after.Get("combatAIDifficulty") == "\"Realistic\"" && after.Get("battleDeath") == "\"Easy\"" && after.Get("clanMemberDeathChance") == null,
                     "设置窗口：只写改过的项（" + string.Join("；", ch) + "）");
                 Check(form.SaveChanges().Count == 0, "设置窗口：没改动就不写文件");
+                var configHash=Sha256File(uiPath);
+                form.PlayerRate.SelectedIndex=2;
+                form.SoldierRate.SelectedIndex=3;
+                form.IncludeClan.Checked=true;
+                Check(form.SaveChanges().Count==1 && Sha256File(uiPath)==configHash,"倍率单独保存，原始服务器配置不变");
+                string xpFile=Path.Combine(Path.GetDirectoryName(uiPath),"CoopChinese.json");
+                var r=CalradiaProgression.XpSettings.Load(xpFile);
+                Check(r.PlayerXpRate==3 && r.TroopXpRate==5 && r.IncludeClanHeroes,"经验倍率和家族选项正确");
                 Shot(form, Path.Combine(root, "ui-coop-settings.png"));
+                r.PlayerXpRate=2;
+                r.Save(xpFile);
+                form.PlayerRate.SelectedIndex=4;
+                bool conflict=false;
+                try { form.SaveChanges(); } catch(IOException) { conflict=true; }
+                Check(conflict && CalradiaProgression.XpSettings.Load(xpFile).PlayerXpRate==2,"保留在控制台刚改过的倍率");
             }
             using (var form = new CoopSettingsForm(null, () => false) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ShowInTaskbar = false })
             {
@@ -1409,6 +1426,157 @@ namespace CalradiaLink
             }
             catch (Exception ex) { Console.WriteLine("  [跳过] 查不到官方发布信息：" + ex.Message); }
         }
+
+        /// <summary>更新包：只放新增 / 改动的模组；版本记录；朋友本机对不上时动手前就拒绝，不改任何文件。</summary>
+        static void UpdatePackSteps(string root, GameInfo real, string[] officials)
+        {
+            Console.WriteLine("== 6b. 更新包（只含新增 / 改动的模组）");
+            string hd = Path.Combine(root, "uphost"), snaps = Path.Combine(root, "upsnap");
+            MakeFakeGame(hd, real, officials);
+            foreach (var id in new[] { "ModA", "ModB", "ModC" }) MakeFakeModule(Path.Combine(hd, "Modules", id), id, "v1.0");
+            Directory.CreateDirectory(Path.Combine(hd, "Modules", "ModA", "ModuleData"));
+            File.WriteAllText(Path.Combine(hd, "Modules", "ModA", "ModuleData", "a.xml"), "<a/>");
+            MakeFakeModule(Path.Combine(hd, "Modules", "Coop"), "Coop", "v0.1.9");
+            File.WriteAllText(Path.Combine(hd, "Modules", "Coop", "mod-config.json"), "房主自己的配置");
+            var hg = GameLocator.Locate(hd);
+            var hIdx = ModuleScanner.Scan(hg);
+            var hCache = new HashCache(Path.Combine(root, "uphost-hash.json"));
+            List<string> Order(params string[] mods)
+            {
+                var ids = officials.Where(o => hIdx.Find(o) != null).Concat(mods).ToList();
+                return LoadOrder.Sort(ids, hIdx, ids, null);
+            }
+            var rev1 = PackBuilder.Build("更新包测试", "房主小明", 1, hg, hIdx, Order("Coop", "ModA", "ModB", "ModC"), hCache, null, null);
+            string full1 = Path.Combine(root, "up-v1.calpack");
+            PackSnapshots.Record(snaps, Installer.Export(rev1, hIdx, full1, hCache, null, null), "export");
+            PackSnapshots.Record(snaps, rev1, "publish");
+            Check(PackSnapshots.List(snaps).Count == 1, "导出完整包时记下第 1 版；同一版再记不会重复");
+
+            // 两个朋友都导入第 1 版完整包
+            (GameInfo g, HashCache c) Friend(string name)
+            {
+                string d = Path.Combine(root, name);
+                MakeFakeGame(d, real, officials);
+                var g = GameLocator.Locate(d);
+                var c = new HashCache(Path.Combine(root, name + "-hash.json"));
+                using (var zf = new ZipFetcher(full1)) Installer.Apply(Installer.Plan(ZipFetcher.ReadManifest(full1), g, ModuleScanner.Scan(g), c), g, zf, c, null, null);
+                return (g, c);
+            }
+            var (okG, okCache) = Friend("upfriend");
+            var (badG, badCache) = Friend("upfriend2");
+
+            // 房主：更新 ModB 和 Coop、新加 ModD、去掉 ModC、ModA 不动，再加一个各自安装的模组，发布第 2 版
+            MakeFakeModule(Path.Combine(hd, "Modules", "ModB"), "ModB", "v1.1");
+            File.WriteAllBytes(Path.Combine(hd, "Modules", "ModB", "bin", "Win64_Shipping_Client", "ModB.dll"), Enumerable.Repeat((byte)7, 60000).ToArray());
+            MakeFakeModule(Path.Combine(hd, "Modules", "ModD"), "ModD", "v1.0");
+            MakeFakeModule(Path.Combine(hd, "Modules", "Coop"), "Coop", "v0.1.10");
+            File.WriteAllBytes(Path.Combine(hd, "Modules", "Coop", "bin", "Win64_Shipping_Client", "Coop.dll"), Enumerable.Repeat((byte)9, 70000).ToArray());
+            File.WriteAllText(Path.Combine(hd, "Modules", "Coop", "mod-config.json"), "房主改过的配置");
+            hIdx = ModuleScanner.Scan(hg);
+            var rev2 = PackBuilder.Build("更新包测试", "房主小明", 2, hg, hIdx, Order("Coop", "ModA", "ModB", "ModD"), hCache, rev1, null);
+            var ws = new PackMod { Id = "WsMod", Name = "工坊模组", Version = "v3", WorkshopId = "123456", SelfInstall = true, Hash = Hashing.Sha256Text("self|WsMod|v3") };
+            rev2.Mods.Add(ws);
+            rev2.LoadOrder.Add(ws.Id);
+            PackSnapshots.Record(snaps, rev1, "publish");   // 发布时先补记上一版（已经有了就跳过），再记这一版
+            PackSnapshots.Record(snaps, rev2, "publish");
+            var all = PackSnapshots.List(snaps);
+            var bases = PackSnapshots.Bases(all, rev2);
+            Check(all.Count == 2 && all[0].Pack.Revision == 2 && bases.Count == 1 && bases[0].Pack.Revision == 1,
+                "发布第 2 版后有两条记录；做更新包时默认基于第 1 版（和现在一样的那条不算）");
+            var changed = PackSnapshots.Changed(bases[0].Pack, rev2).Select(m => m.Id).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            Check(changed.SequenceEqual(new[] { "Coop", "ModB", "ModD" }), "和第 1 版比：改动的 ModB、Coop 和新加的 ModD（" + string.Join("、", changed) + "）");
+
+            using (var form = new UpdatePackForm(rev2, bases, true) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ShowInTaskbar = false })
+            {
+                form.Show();
+                for (int k = 0; k < 5; k++) Application.DoEvents();
+                Check(form.BaseRevision == 1 && form.SelectedIds.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(changed) && form.NoteText.Contains("新加了 ModD"),
+                    "「导出更新包」窗口：默认基于第 1 版，勾好了改动和新加的模组 → " + form.NoteText);
+                Shot(form, Path.Combine(root, "ui-update-pack.png"));
+            }
+            using (var form = new UpdatePackForm(rev2, new List<PackSnapshot>(), false) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ShowInTaskbar = false })
+            {
+                form.Show();
+                for (int k = 0; k < 5; k++) Application.DoEvents();
+                Check(form.BaseRevision == 0 && form.SelectedIds.Count == 0 && form.NoteText.Contains("还没有旧版本的记录"), "没有旧版本记录时一个都不勾，并说明为什么");
+            }
+
+            string patch = Path.Combine(root, "up-1to2" + UpdatePack.Extension);
+            var made = Installer.ExportUpdate(rev2, bases[0].Pack.Revision, changed.Concat(new[] { "WsMod" }), hIdx, patch, hCache, null, null);
+            Check(made.Mods.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(changed), "各自安装的模组就算勾了也不放进更新包");
+            using (var z = System.IO.Compression.ZipFile.OpenRead(patch))
+            {
+                var names = z.Entries.Select(e => e.FullName).ToList();
+                Check(z.GetEntry("modpack.json") == null && z.GetEntry(UpdatePack.Entry) != null, "更新包里是 update.json、没有 modpack.json：旧版助手会直接说不是整合包，不会装到一半");
+                Check(names.Any(n => n.StartsWith("mods/ModB/")) && names.Any(n => n.StartsWith("mods/ModD/")) && z.GetEntry("mods/Coop/bin/Win64_Shipping_Client/Coop.dll") != null
+                      && z.GetEntry("mods/Coop/mod-config.json") == null
+                      && !names.Any(n => n.StartsWith("mods/ModA/") || n.StartsWith("mods/ModC/") || n.StartsWith("mods/WsMod/")),
+                    "更新包只放 ModB、ModD 和 Coop 客户端文件；没变的 ModA、去掉的 ModC、各自安装的不放（共 " + names.Count + " 个条目）");
+            }
+            var m2 = ZipFetcher.ReadManifest(patch, out var upd);
+            Check(upd != null && upd.BaseRevision == 1 && m2.Revision == 2 && m2.ContentHash() == rev2.ContentHash() && m2.Mods.Count == rev2.Mods.Count,
+                "更新包带着完整的第 2 版清单（模组、顺序、版本号都在），记着基于第 1 版");
+            Check(ZipFetcher.ReadManifest(full1, out var notUpdate) != null && notUpdate == null, "完整包照旧读出来，不会被当成更新包");
+
+            // 装好第 1 版的朋友：只装包里的，没变的不动，去掉的不删
+            ModState St(SyncPlan sp, string id) => sp.Mods.First(x => x.Mod.Id == id).State;
+            var okPlan = Installer.Plan(m2, okG, ModuleScanner.Scan(okG), okCache);
+            Check(St(okPlan, "ModA") == ModState.UpToDate && St(okPlan, "ModB") == ModState.Changed && St(okPlan, "Coop") == ModState.Changed && St(okPlan, "ModD") == ModState.Missing,
+                "装好第 1 版的朋友：ModA 已一致，ModB、Coop 要更新，ModD 要装");
+            string aPrint = TreePrint(Path.Combine(okG.ModulesDir, "ModA"));
+            using (var zf = new ZipFetcher(patch))
+            {
+                Check(zf.Update != null && zf.Lacking(okPlan).Count == 0, "要装的文件都在更新包里");
+                Installer.Apply(okPlan, okG, zf, okCache, null, null);
+            }
+            var okAfter = Installer.Plan(m2, okG, ModuleScanner.Scan(okG), okCache);
+            Check(okAfter.NeedCount == 0 && St(okAfter, "ModD") == ModState.UpToDate, "导入更新包后和第 2 版完全一致");
+            Check(TreePrint(Path.Combine(okG.ModulesDir, "ModA")) == aPrint && Directory.Exists(Path.Combine(okG.ModulesDir, "ModC")) &&
+                  !File.Exists(Path.Combine(okG.ModulesDir, "Coop", "mod-config.json")),
+                "没变的 ModA 一个文件都没动；清单里去掉的 ModC 留在原处；房主的 Coop 配置没带过来");
+
+            // 本机 ModA 和第 1 版不一样的朋友：动手前就拒绝
+            File.AppendAllText(Path.Combine(badG.ModulesDir, "ModA", "bin", "Win64_Shipping_Client", "ModA.dll"), "自己改过");
+            string before = TreePrint(badG.Dir);
+            var badPlan = Installer.Plan(m2, badG, ModuleScanner.Scan(badG), badCache);
+            List<ModPlan> lack;
+            string msg;
+            using (var zf = new ZipFetcher(patch)) { lack = zf.Lacking(badPlan); msg = zf.LackingText(lack); }
+            Check(lack.Count == 1 && lack[0].Mod.Id == "ModA" && msg.Contains("基于第 1 版") && msg.Contains("ModA") && msg.Contains("完整包"),
+                "本机 ModA 对不上：导入前就发现 → " + msg);
+            string err = null;
+            try { using (var zf = new ZipFetcher(patch)) Installer.Apply(badPlan, badG, zf, badCache, null, null); }
+            catch (InvalidDataException ex) { err = ex.Message; }
+            Check(err == msg && TreePrint(badG.Dir) == before, "硬要装也在动手前拒绝：游戏目录里没有任何改动（ModB 没被换，没有备份和临时文件）");
+
+            // 完整包缺文件时也是先检查再动手
+            string broken = Path.Combine(root, "up-broken.calpack");
+            File.Copy(full1, broken);
+            using (var z = System.IO.Compression.ZipFile.Open(broken, System.IO.Compression.ZipArchiveMode.Update))
+                z.GetEntry("mods/ModA/SubModule.xml").Delete();
+            string fd = Path.Combine(root, "upfriend3");
+            MakeFakeGame(fd, real, officials);
+            var fg = GameLocator.Locate(fd);
+            var fCache = new HashCache(Path.Combine(root, "upfriend3-hash.json"));
+            var fPlan = Installer.Plan(ZipFetcher.ReadManifest(broken), fg, ModuleScanner.Scan(fg), fCache);
+            using (var zf = new ZipFetcher(broken))
+            {
+                var fl = zf.Lacking(fPlan);
+                Check(fl.Count == 1 && zf.LackingText(fl).Contains("不完整"), "完整包缺文件：导入前就提示「整合包文件不完整」→ " + zf.LackingText(fl));
+            }
+
+            // 记录只留最近 Keep 条，连着记也分得出先后
+            string many = Path.Combine(root, "upsnap-many");
+            for (int i = 1; i <= PackSnapshots.Keep + 3; i++) PackSnapshots.Record(many, new Modpack { Name = "x", Revision = i }, "publish");
+            var kept = PackSnapshots.List(many);
+            Check(kept.Count == PackSnapshots.Keep && kept[0].Pack.Revision == PackSnapshots.Keep + 3 && kept.Last().Pack.Revision == 4,
+                $"版本记录只留最近 {PackSnapshots.Keep} 条，最近的在前");
+        }
+
+        /// <summary>目录里所有文件（大小、修改时间、哈希）和子目录，用来确认一点没动。</summary>
+        static string TreePrint(string dir) => string.Join("|",
+            Directory.GetFileSystemEntries(dir, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .Select(p => p.Substring(dir.Length) + (File.Exists(p) ? $":{new FileInfo(p).Length}:{File.GetLastWriteTimeUtc(p).Ticks}:{Sha256File(p)}" : "/")));
 
         static void MakeFakeModule(string dir, string id, string version)
         {

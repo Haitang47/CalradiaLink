@@ -6,21 +6,51 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.1/CalradiaLink-v0.8.1.zip) | Windows 版，含 EasyTier 组件 |
-| [第 5 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.1/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack) | 游戏 v1.5.7，含 Coop v0.1.9、中文补丁和其他模组，共 11 个，约 884 MiB |
+| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-v0.9.0.zip) | Windows 版，含 EasyTier 组件 |
+| [第 5 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack) | 游戏 v1.5.7，含 Coop v0.1.9、中文补丁和其他模组，共 11 个，约 884 MiB |
 
-1. 解压助手 ZIP，运行程序。点左侧「下载完整包」，核对提示后确认导入。已有文件时，点右上角「导入整合包」选择原始 .calpack 文件即可。
+1. 解压助手 ZIP，运行程序。点左侧「下载完整包」，核对提示后确认导入。已有文件时，点右上角「导入整合包」选择原始 .calpack 文件即可。房主发来的 .calpatch 更新包也用「导入整合包」。
 2. 安装完成后点「启动骑砍2」。进游戏后，房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。房间和网络设置见下方指南。
 
 导入前先退出游戏及其官方启动器。游戏本体需要另行安装。直接从助手下载时，无需另外保存大文件。助手会核对 GitHub 附件的 SHA256，导入后清理临时包。自行下载的文件会保留。
 
 ![成员看到的界面：房主开好了服务器、加了新模组](docs/screenshot-member.png)
 
+## 已装第 5 或第 6 版的朋友
+
+1. 房主先另存游戏并备份，所有人退出游戏、服务器和官方启动器。更新到 [联机助手 v0.9.0](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-v0.9.0.zip)。助手更新只更新程序。
+2. 大家各自点「导入整合包」，按顺序选下表的文件。原样的第 5 版和第 6 版模组相同，均可从 01 开始。用过其他版本的房主应重新发布清单，再导出适合自己房间的更新包。导入时助手会核对未打包的模组。若提示不一致，先和房主同步。
+
+| 依次导入 | 内容 |
+| --- | --- |
+| [01 · CoopChinese v1.3.0](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/01-CoopChinese-v1.3.0-R6-R7.calpatch) | 升级已有中文补丁至第 7 版整合包。玩家当族长的家族至少可带 999 名同伴、派 99 支部队。单支部队人数不变。 |
+| [02 · Diplomacy v1.5.7](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/02-Diplomacy-v1.5.7-R7-R8.calpatch) | 在第 7 版上添加外交模组，生成第 8 版。需要信使时全房间都装，否则都停在 01。 |
+
+## 新玩家
+
+下载助手 ZIP，解压到独立目录并运行 CalradiaLink.exe。点「下载完整包」导入 [第 5 版基础包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack)，再和房主一样导入需要的更新包。支持骑马与砍杀 2 v1.5.7 和 Bannerlord Coop v0.1.9，游戏本体需另行安装。
+
+## 经验和信使
+
+默认经验为 1 倍。房主在「服务器设置」选择 1、2、3、5 或 10 倍，保存后重新开服。也可在服务器控制台输入 `coopchinese.xp_rate 3` 同时调到 3 倍，输入 `coopchinese.xp_rate 2 5` 将玩家与士兵分别调到 2 倍、5 倍，省略参数可查看当前值。只有房主需要改设置，调整后不必重发更新包。玩家技能仍受学习上限影响。个人设置保存在文档下的 Mount and Blade II Bannerlord/CoopData/CoopChinese.json。
+
+按 N 进入百科，找到一名已知的领主或贵族，点「派遣信使」，回到陆地大地图等待抵达。可在模组选项的 Diplomacy 信使栏目调整时间和费用。若打算移除外交模组，请恢复到启用之前的存档副本。
+
+**验证范围**  已通过增量导入、重复导入、游戏接口和离线控制台测试。尚未做双人实机测试，尤其要验证远程对话归属、交易同步和读档。请保留旧存档。
+
+[Diplomacy v1.5.7](https://github.com/DiplomacyTeam/Bannerlord.Diplomacy/releases/tag/v1.5.7) 由 DiplomacyTeam 及贡献者开发，源自 Katarn2000x 的 DiplomacyFixes。02 仅重新封装原始文件，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，限非商业用途。其他模组归各原作者所有。分享前请确认对应授权，尤其是 [Bannerlord Coop 许可](https://github.com/Bannerlord-Coop-Team/BannerlordCoop/blob/v0.1.9/LICENSE)。
+
+## 只发新增的模组（更新包）
+
+房主加了或更新了模组后，不用再发整个完整包。「整合包」页点「导出更新包…」，助手会和上次发布或导出的那一版比，勾上新加和改动的模组，只把它们打进一个 .calpatch 文件。勾选可以自己增减。
+
+朋友点「导入整合包」（或把文件拖进助手）选这个文件，整合包列表、加载顺序会和房主一样。没放进包的模组，朋友那里要和房主一致。对不上时助手会列出是哪些模组并停下，不改动任何文件，这时先导入完整包或在线同步。旧版助手打不开更新包，请先更新助手。
+
 ## 窗口和显示缩放
 
 启动时，助手会按 Windows 的显示缩放和屏幕可用空间设置窗口大小。缩窄窗口后，侧栏保留文字，连接设置改成单列，Coop 服务器和房间成员上下排列。向下滚动即可查看成员或操作底部按钮。拉宽窗口后，页面会自动恢复双栏。
 
-已装第 5 版完整包的朋友只需更新助手。房间有人在线时，可以等这局结束再重启助手。
+房间有人在线时，可以等这局结束再重启助手。
 
 ## 它能做什么
 
@@ -28,6 +58,7 @@
 - **Coop 房间状态**：房主开好服务器，成员的助手马上变绿、弹通知，显示直连地址，Coop 密码一键复制。
 - **连通道**：内置组网（EasyTier）把大家放进同一个虚拟局域网，游戏里「Direct」填 `10.126.126.1` 就能进；也支持 Steam P2P。助手自动放行防火墙。
 - **一起加模组**：房主装了新模组，助手会提醒「加进整合包并发布」；成员那边马上弹通知，写清楚新加了什么、要下多少，一键同步。成员也能把自己的模组提交给房主。
+- **离线更新包**：不在线的朋友不用重下完整包。房主导出只含新增和改动模组的更新包，朋友导入前助手先核对，对不上就不动文件。
 - **单机 / 联机一键切换**：切到 Coop 前记住你原来的模组勾选，切回来原样恢复。
 - **打开就连**：记住上次的房间，打开助手自动连上。
 - **自动检查更新**：打开助手就查有没有新版本，一键更新并重启，设置和整合包都保留。国内打不开 GitHub 也行：房主的助手比你新时，直接从房主那里更新（核对 SHA256）。

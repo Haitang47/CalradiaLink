@@ -197,7 +197,7 @@ namespace CalradiaLink
             ReflowFrame();
             AllowDrop = true;
             string DropPath(DragEventArgs e) => e.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Length == 1 &&
-                paths[0].EndsWith(".calpack", StringComparison.OrdinalIgnoreCase) ? paths[0] : null;
+                IsPackPath(paths[0]) ? paths[0] : null;
             DragEnter += (s, e) => e.Effect = !busy && DropPath(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
             DragDrop += (s, e) => { var file = DropPath(e); if (file != null) ReviewPack(file); };
         }
@@ -443,15 +443,17 @@ namespace CalradiaLink
 
             progress = new ProgressBar { Dock = DockStyle.Fill, Maximum = 1000, Height = Px(16), Margin = Gap(8, 12, 8, 3), Visible = false };   // 忙的时候才显示
             lblProgress = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = Gap(3, 11, 3, 3) };
-            var bottom = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Dock = DockStyle.Fill, Margin = Gap(0, 0, 0, 8) };
+            var bottom = new TableLayoutPanel { AutoSize = true, ColumnCount = 5, Dock = DockStyle.Fill, Margin = Gap(0, 0, 0, 8) };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.Controls.Add(BusyBtn("导出整合包文件…", ExportPack, false), 0, 0);
-            bottom.Controls.Add(BusyBtn("下载完整包", DownloadReleasePack, false), 1, 0);
-            bottom.Controls.Add(progress, 2, 0);
-            bottom.Controls.Add(lblProgress, 3, 0);
+            bottom.Controls.Add(BusyBtn("导出更新包…", ExportUpdatePack, false), 1, 0);
+            bottom.Controls.Add(BusyBtn("下载完整包", DownloadReleasePack, false), 2, 0);
+            bottom.Controls.Add(progress, 3, 0);
+            bottom.Controls.Add(lblProgress, 4, 0);
 
             int PackHeight(int w)
             {
@@ -703,7 +705,7 @@ namespace CalradiaLink
                 banner.ShowBanner(BannerKind.Success, "updated", $"助手已经更新到 v{AppInfo.Version}。",
                     ("看看更新了啥", () => OpenUrl(Updater.ReleasesPage + "/tag/v" + AppInfo.Version, Updater.ReleasesPage)));
             }
-            string file = startArgs.FirstOrDefault(a => a.EndsWith(".calpack", StringComparison.OrdinalIgnoreCase) && File.Exists(a));
+            string file = startArgs.FirstOrDefault(a => IsPackPath(a) && File.Exists(a));
             if (file != null) BeginInvoke((Action)(() => ReviewPack(file)));
             else if (startArgs.Contains("--autoconnect")) BeginInvoke((Action)(() => Connect()));
             else if (!startArgs.Contains("--no-connect") && S.AutoConnect && S.ConnectedOnce && game != null) BeginInvoke((Action)TryAutoConnect);
@@ -2194,6 +2196,9 @@ namespace CalradiaLink
                     return;
                 }
                 Json.Save(AppPaths.PackFile, built);
+                // 记下上一版和这一版：以后导出更新包时，拿来比出新增和改动的模组
+                PackSnapshots.Record(AppPaths.SnapshotDir, prev, "publish");
+                PackSnapshots.Record(AppPaths.SnapshotDir, built, "publish");
             }, () =>
             {
                 if (built == null) { SetStatus("整合包没有变化，不用重新发布"); return; }
@@ -2437,13 +2442,63 @@ namespace CalradiaLink
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 string path = d.FileName;
                 var p = pack;
-                RunBusy("导出整合包", () => Installer.Export(p, ModuleScanner.Scan(game), path, cache, SetStatus, SetProgress),
-                    () =>
-                    {
-                        SetStatus("已导出：" + path);
-                        MessageBox.Show(this, $"已导出到：\r\n{path}\r\n\r\n朋友可直接导入此文件。请在模组作者授权的范围内分享。", AppInfo.Name);
-                    });
+                RunBusy("导出整合包", () =>
+                {
+                    var exported = Installer.Export(p, ModuleScanner.Scan(game), path, cache, SetStatus, SetProgress);
+                    PackSnapshots.Record(AppPaths.SnapshotDir, exported, "export");
+                }, () =>
+                {
+                    SetStatus("已导出：" + path);
+                    MessageBox.Show(this, $"已导出到：\r\n{path}\r\n\r\n朋友可直接导入此文件。请在模组作者授权的范围内分享。", AppInfo.Name);
+                });
             }
+        }
+
+        /// <summary>只放新增 / 改动模组的更新包（.calpatch），给已经装好旧版的朋友。</summary>
+        void ExportUpdatePack()
+        {
+            if (game == null) return;
+            if (pack == null) { MessageBox.Show(this, "还没有整合包（房主先发布，成员先同步）。", AppInfo.Name); return; }
+            var p = pack;
+            Modpack full = null;
+            List<PackSnapshot> bases = null;
+            bool anyRecord = false;
+            RunBusy("准备更新包", () =>
+            {
+                full = PackBuilder.ForExport(p, ModuleScanner.Scan(game), cache);
+                cache.Save();
+                var all = PackSnapshots.List(AppPaths.SnapshotDir);
+                anyRecord = all.Count > 0;
+                bases = PackSnapshots.Bases(all, full);
+            }, () =>
+            {
+                int baseRev;
+                List<string> ids;
+                using (var dlg = new UpdatePackForm(full, bases, anyRecord))
+                {
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    baseRev = dlg.BaseRevision;
+                    ids = dlg.SelectedIds;
+                }
+                if (ids.Count == 0 && MessageBox.Show(this, "没有勾选模组，更新包里只有新的清单（适合只改了加载顺序或去掉了模组）。继续导出吗？",
+                        AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                string file = PathUtil.SafeName(full.Name) + (baseRev > 0 ? $"-第{baseRev}到{full.Revision}版更新" : $"-第{full.Revision}版更新") + UpdatePack.Extension;
+                using (var d = new SaveFileDialog { Filter = "更新包 (*.calpatch)|*.calpatch", FileName = file })
+                {
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    string path = d.FileName;
+                    UpdatePack made = null;
+                    RunBusy("导出更新包", () =>
+                    {
+                        made = Installer.ExportUpdate(full, baseRev, ids, ModuleScanner.Scan(game), path, cache, SetStatus, SetProgress);
+                        PackSnapshots.Record(AppPaths.SnapshotDir, made.Pack, "update");
+                    }, () =>
+                    {
+                        SetStatus($"已导出更新包（{made.Mods.Count} 个模组，{Fmt.Size(new FileInfo(path).Length)}）：" + path);
+                        MessageBox.Show(this, $"已导出到：\r\n{path}\r\n\r\n朋友装好{made.BaseText}后，点「导入整合包」选这个文件即可。请在模组作者授权的范围内分享。", AppInfo.Name);
+                    });
+                }
+            });
         }
 
         void DownloadReleasePack()
@@ -2461,9 +2516,12 @@ namespace CalradiaLink
         void ImportPack()
         {
             if (game == null) { ChangeGameDir(); if (game == null) return; }
-            using (var d = new OpenFileDialog { Filter = "整合包文件 (*.calpack)|*.calpack|所有文件|*.*" })
+            using (var d = new OpenFileDialog { Filter = "整合包或更新包 (*.calpack;*.calpatch)|*.calpack;*.calpatch|所有文件|*.*" })
                 if (d.ShowDialog(this) == DialogResult.OK) ReviewPack(d.FileName);
         }
+
+        static bool IsPackPath(string p) =>
+            p.EndsWith(".calpack", StringComparison.OrdinalIgnoreCase) || p.EndsWith(UpdatePack.Extension, StringComparison.OrdinalIgnoreCase);
 
         void ReviewPack(string path, bool temporary = false)
         {
@@ -2471,16 +2529,29 @@ namespace CalradiaLink
             if (game == null || busy) { Cleanup(); return; }
             tabs.SelectedIndex = 1;
             Modpack m = null;
+            UpdatePack update = null;
             SyncPlan plan = null;
+            List<ModPlan> lacking = null;
             RunBusy("检查整合包", () =>
             {
-                m = ZipFetcher.ReadManifest(path);
+                m = ZipFetcher.ReadManifest(path, out update);
                 Rescan();
                 plan = Installer.Plan(m, game, idx, cache);
+                using (var zf = new ZipFetcher(path)) lacking = zf.Lacking(plan);
             }, () =>
             {
+                if (lacking.Count > 0)
+                {
+                    // 更新包缺的模组本机也对不上：什么都不动，直接告诉他怎么办
+                    Cleanup();
+                    string why = ZipFetcher.LackingText(update, lacking);
+                    SetStatus("没有导入：" + why);
+                    MessageBox.Show(this, why + "\r\n\r\n没有改动任何文件。", AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 bool online = CoopSupport.InOrder(m.LoadOrder);
-                string q = $"{m.Summary()}\r\n\r\n将安装或更新 {plan.NeedCount} 个模组（{Fmt.Size(plan.TotalBytes)}）。被替换的文件会先备份。"
+                string q = (update != null ? $"这是更新包：给已经装好{update.BaseText}的人用，带了 {update.Mods.Count} 个模组的文件。\r\n" : "")
+                    + $"{m.Summary()}\r\n\r\n将安装或更新 {plan.NeedCount} 个模组（{Fmt.Size(plan.TotalBytes)}）。被替换的文件会先备份。"
                     + (online ? "\r\n文件齐全且游戏版本一致时，助手将选中 Coop 联机模式。" : "")
                     + (plan.Warnings.Count > 0 ? "\r\n\r\n" + string.Join("\r\n", plan.Warnings) : "")
                     + "\r\n\r\n请确认来源可信。继续导入吗？";
@@ -2490,7 +2561,7 @@ namespace CalradiaLink
                     SetStatus("已取消导入");
                     return;
                 }
-                RunBusy("导入整合包", () =>
+                RunBusy(update != null ? "导入更新包" : "导入整合包", () =>
                 {
                     using (var zf = new ZipFetcher(path)) Installer.Apply(plan, game, zf, cache, SetStatus, SetProgress);
                     Rescan();

@@ -5,7 +5,7 @@ $root = $PSScriptRoot
 $csc = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\Roslyn\csc.exe"
 $ref = "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.1"
 $refs = @('mscorlib','System','System.Core','System.Xml','System.Xml.Linq','System.Drawing','System.Windows.Forms',
-          'System.Web.Extensions','System.IO.Compression','System.IO.Compression.FileSystem','System.Management') |
+          'System.Web.Extensions','System.Runtime.Serialization','System.IO.Compression','System.IO.Compression.FileSystem','System.Management') |
         ForEach-Object { "/reference:$ref\$_.dll" }
 $out = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $out | Out-Null

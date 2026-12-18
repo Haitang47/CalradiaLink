@@ -11,7 +11,7 @@ namespace CalradiaLink
     public static class AppInfo
     {
         public const string Name = "卡拉迪亚联机助手";
-        public const string Version = "0.8.1";
+        public const string Version = "0.9.0";
     }
 
     public static class Log

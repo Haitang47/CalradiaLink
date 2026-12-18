@@ -1,4 +1,5 @@
 using System;
+using CalradiaProgression;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -205,9 +206,15 @@ namespace CalradiaLink
         readonly Dictionary<string, string> loaded = new Dictionary<string, string>();
         readonly Dictionary<string, CoopSetting> byKey = new Dictionary<string, CoopSetting>();
 
+        readonly string xpPath;
+        XpSettings previousXp;
+        internal ComboBox PlayerRate, SoldierRate;
+        internal CheckBox IncludeClan;
+
         public CoopSettingsForm(CoopConfigFile file, Func<bool> serverRunning)
         {
             this.file = file;
+            xpPath = Path.Combine(Path.GetDirectoryName(file?.FilePath ?? CoopConfigFile.DefaultPath), "CoopChinese.json");
             this.serverRunning = serverRunning;
             Text = "Coop 服务器设置";
             AutoScaleMode = AutoScaleMode.None;
@@ -237,6 +244,7 @@ namespace CalradiaLink
             int y = Px(8);
             if (file != null)
             {
+                y = XpGroup(body, y);
                 y = Group(body, y, "难度（游戏里「战役选项」那几项）", CoopSetting.Difficulty);
                 y = Group(body, y + Px(10), "联机规则", CoopSetting.Rules);
             }
@@ -263,6 +271,57 @@ namespace CalradiaLink
             var b = new UiButton(k) { Text = text };
             b.Click += (s, e) => a();
             return b;
+        }
+
+        int XpGroup(Panel body, int y)
+        {
+            try { previousXp = XpSettings.Load(xpPath); }
+            catch (Exception)
+            {
+                body.Controls.Add(new Label { Text = "CoopChinese.json 无法读取，已停用经验设置。请检查配置后再打开。", AutoSize=true,
+                    ForeColor = Theme.Warning, Location = new Point(Px(16),y) });
+                return y + Px(36);
+            }
+            void Title(string text, int x, int top, Font font)
+            {
+                body.Controls.Add(new Label { Text=text, AutoSize=true, Font=font, Location=new Point(Px(x),top) });
+            }
+            ComboBox Rate(int x, int initial)
+            {
+                var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width=Px(105), Location=new Point(Px(x),y) };
+                foreach (var value in XpSettings.Rates) c.Items.Add(value + " 倍");
+                c.SelectedIndex = Array.IndexOf(XpSettings.Rates,initial);
+                body.Controls.Add(c);
+                return c;
+            }
+            Title("经验倍率",16,y+Px(6),Theme.CardTitle);
+            y+=Px(40);
+            Title("玩家技能",16,y+Px(4),Theme.Bold);
+            PlayerRate=Rate(105,previousXp.PlayerXpRate);
+            Title("士兵",240,y+Px(4),Theme.Bold);
+            SoldierRate=Rate(300,previousXp.TroopXpRate);
+            var both=Btn("士兵跟随玩家倍率",()=>SoldierRate.SelectedIndex=PlayerRate.SelectedIndex);
+            both.Location=new Point(Px(435),y-Px(4));
+            body.Controls.Add(both);
+            y+=Px(43);
+            IncludeClan=new CheckBox { Text="同伴和家人也使用玩家倍率", AutoSize=true, Checked=previousXp.IncludeClanHeroes, Location=new Point(Px(16),y) };
+            body.Controls.Add(IncludeClan);
+            y+=Px(30);
+            body.Controls.Add(new Label { Text="需要 CoopChinese v1.3.0。保存后下次开服生效。开服中可在服务器控制台输入 coopchinese.xp_rate 3 3。",
+                AutoSize=false, Size=ScaledSize(800,45), ForeColor=Theme.TextMuted, Location=new Point(Px(16),y) });
+            return y + Px(49);
+        }
+
+        XpSettings EditedRates()
+        {
+            if (previousXp == null) return null;
+            var v = new XpSettings { PlayerXpRate=XpSettings.Rates[PlayerRate.SelectedIndex],
+                TroopXpRate=XpSettings.Rates[SoldierRate.SelectedIndex], IncludeClanHeroes=IncludeClan.Checked };
+            if (v.PlayerXpRate==previousXp.PlayerXpRate && v.TroopXpRate==previousXp.TroopXpRate && v.IncludeClanHeroes==previousXp.IncludeClanHeroes) return null;
+            var disk=XpSettings.Load(xpPath);
+            if (disk.PlayerXpRate!=previousXp.PlayerXpRate || disk.TroopXpRate!=previousXp.TroopXpRate || disk.IncludeClanHeroes!=previousXp.IncludeClanHeroes)
+                throw new IOException("倍率已在其他窗口修改，请重新打开服务器设置。");
+            return v;
         }
 
         int Group(Panel body, int y, string title, IEnumerable<CoopSetting> items)
@@ -342,8 +401,15 @@ namespace CalradiaLink
                 file.Set(s.Key, s.Section, now);
                 changes.Add($"{s.Title}：{s.LabelOf(before ?? s.Default)} → {s.LabelOf(now)}");
             }
-            if (changes.Count == 0) return changes;
-            file.Save();
+            var rates = EditedRates();
+            if (changes.Count == 0 && rates == null) return changes;
+            if (changes.Count != 0) file.Save();
+            if (rates != null)
+            {
+                rates.Save(xpPath);
+                previousXp = rates;
+                changes.Add(rates.ToString());
+            }
             foreach (var s in byKey.Values) loaded[s.Key] = file.Get(s.Key);
             Log.Info("已修改 Coop 服务器设置：" + string.Join("；", changes));
             return changes;
@@ -358,7 +424,7 @@ namespace CalradiaLink
                 MessageBox.Show(this, "已保存：\r\n" + string.Join("\r\n", ch) + "\r\n\r\n"
                     + (serverRunning() ? "服务器正开着：先在服务器窗口里存档（Esc → 保存），关掉服务器窗口，再重新 Host 才生效。" : "下次开服（Host Co-op Sandbox）生效。"), AppInfo.Name);
             }
-            catch (Exception ex) { MessageBox.Show(this, "保存失败，文件没动：" + ex.Message, AppInfo.Name); }
+            catch (Exception ex) { MessageBox.Show(this, "保存失败，请重新打开核对设置。" + ex.Message, AppInfo.Name); }
         }
     }
 }
