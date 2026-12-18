@@ -128,6 +128,8 @@ namespace CalradiaLink
                 var locals = idx.FindAll(pm.Id);
                 var local = locals.FirstOrDefault(x => !x.IsWorkshop);
                 var ws = locals.FirstOrDefault(x => x.IsWorkshop);
+                if (CoopSupport.IsCoop(pm.Id) && locals.Count > 1)
+                    throw new InvalidOperationException("检测到多份 Coop。请只保留一份，避免加载错误。");
 
                 if (local == null && ws != null)
                 {
@@ -141,6 +143,8 @@ namespace CalradiaLink
                         plan.Mods.Add(mp);
                         continue;
                     }
+                    if (CoopSupport.IsCoop(pm.Id))
+                        throw new InvalidOperationException("创意工坊里的 Coop 与整合包不同。请等 Steam 更新，或取消订阅后再导入。助手没有改动创意工坊。");
                     mp.Note = $"你在创意工坊订阅了不同版本的 {pm.Name}，会和整合包冲突：同步后请在 Steam 里取消订阅它";
                     plan.Warnings.Add(mp.Note);
                 }
@@ -240,6 +244,7 @@ namespace CalradiaLink
             }
             foreach (var rel in local.Keys)
             {
+                if (CoopSupport.IsCoop(pm.Id) && !CoopSupport.ClientFile(rel)) continue;
                 string name = Path.GetFileName(rel).ToLowerInvariant();
                 if (name == "desktop.ini" || name == "thumbs.db") continue;
                 if (!remote.Contains(rel)) delete.Add(rel);
@@ -252,7 +257,7 @@ namespace CalradiaLink
         {
             if (GameLauncher.IsRunning(g)) throw new InvalidOperationException("骑砍2或它的官方启动器正在运行，先关掉再同步");
             long total = Math.Max(1, plan.TotalBytes), done = 0;
-            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff");
             foreach (var mp in plan.Mods.Where(m => m.NeedsWork))
             {
                 if (mp.Local != null && mp.Local.IsWorkshop) continue; // 不动创意工坊目录
@@ -272,7 +277,8 @@ namespace CalradiaLink
                 done += already;
                 if (need.Count > 0)
                 {
-                    status?.Invoke($"正在下载 {mp.Mod.Name}（{need.Count} 个文件，{Fmt.Size(need.Sum(f => f.S))}）");
+                    string action = fetcher is ZipFetcher ? "正在解压" : "正在下载";
+                    status?.Invoke($"{action} {mp.Mod.Name}（{need.Count} 个文件，{Fmt.Size(need.Sum(f => f.S))}）");
                     long baseDone = done;
                     fetcher.Fetch(mp.Mod, need, staging, n => progress?.Invoke(baseDone + n, total));
                     done += need.Sum(f => f.S);
@@ -307,37 +313,41 @@ namespace CalradiaLink
         /// <summary>导出整合包文件（zip）：modpack.json + 每个模组的文件。可以发网盘、GitHub Release，别人导入即可。</summary>
         public static void Export(Modpack pack, ModuleIndex idx, string path, HashCache cache, Action<string> status, Action<long, long> progress)
         {
+            pack = PackBuilder.ForExport(pack, idx, cache);
             long total = Math.Max(1, pack.ModsSize()), done = 0;
-            string tmp = path + ".tmp";
-            if (File.Exists(tmp)) File.Delete(tmp);
-            using (var fs = new FileStream(tmp, FileMode.Create))
-            using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                var me = zip.CreateEntry("modpack.json");
-                using (var sw = new StreamWriter(me.Open(), new UTF8Encoding(false))) sw.Write(Json.Serialize(pack, true));
-                var buf = new byte[1 << 20];
-                foreach (var pm in pack.Mods)
+                using (var fs = new FileStream(tmp, FileMode.Create))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
-                    if (pm.SelfInstall) continue; // 各自安装的模组不打进整合包文件
-                    var m = idx.Find(pm.Id) ?? throw new InvalidOperationException("本机找不到模组 " + pm.Name);
-                    status?.Invoke("正在打包 " + pm.Name);
-                    foreach (var f in pm.Files)
+                    var me = zip.CreateEntry("modpack.json");
+                    using (var sw = new StreamWriter(me.Open(), new UTF8Encoding(false))) sw.Write(Json.Serialize(pack, true));
+                    var buf = new byte[1 << 20];
+                    foreach (var pm in pack.Mods)
                     {
-                        string src = PathUtil.SafeCombine(m.Dir, f.P);
-                        if (!File.Exists(src) || !string.Equals(cache.Get(src), f.H, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException($"{pm.Name}/{f.P} 和整合包清单不一致，请先同步或重新发布");
-                        var e = zip.CreateEntry("mods/" + PathUtil.SafeName(pm.Id) + "/" + f.P, CompressionLevel.Fastest);
-                        using (var es = e.Open())
-                        using (var rs = File.OpenRead(src))
+                        if (pm.SelfInstall) continue; // 各自安装的模组不打进整合包文件
+                        var m = idx.Find(pm.Id) ?? throw new InvalidOperationException("本机找不到模组 " + pm.Name);
+                        status?.Invoke("正在打包 " + pm.Name);
+                        foreach (var f in pm.Files)
                         {
-                            int r;
-                            while ((r = rs.Read(buf, 0, buf.Length)) > 0) { es.Write(buf, 0, r); done += r; progress?.Invoke(done, total); }
+                            string src = PathUtil.SafeCombine(m.Dir, f.P);
+                            if (!File.Exists(src) || !string.Equals(cache.Get(src), f.H, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidOperationException($"{pm.Name}/{f.P} 和整合包清单不一致，请先同步或重新发布");
+                            var e = zip.CreateEntry("mods/" + PathUtil.SafeName(pm.Id) + "/" + f.P, CompressionLevel.Optimal);
+                            using (var es = e.Open())
+                            using (var rs = File.OpenRead(src))
+                            {
+                                int r;
+                                while ((r = rs.Read(buf, 0, buf.Length)) > 0) { es.Write(buf, 0, r); done += r; progress?.Invoke(done, total); }
+                            }
                         }
                     }
                 }
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
             }
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
             cache.Save();
         }
 

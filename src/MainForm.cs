@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 namespace CalradiaLink
 {
-    public class MainForm : Form
+    public class MainForm : WindowFrame
     {
         // ---------- 状态 ----------
         readonly Settings S;
@@ -45,9 +45,9 @@ namespace CalradiaLink
         string coopPasswordShown;
         string modulesSig;                      // Modules 文件夹的样子，变了就重新扫描
         /// <summary>测试时不弹托盘通知。</summary>
-        internal static bool QuietNotifications;
+        internal static bool QuietNotifications = false;
         /// <summary>测试时不去查真的 Coop 服务器（用模拟的状态）。</summary>
-        internal bool CoopProbePaused;
+        internal bool CoopProbePaused = false;
         AppRelease latestRelease;               // GitHub 上比自己新的版本
         HostInfo hostNewer;                     // 成员：房主的助手比自己新
         string hostUpdateOffered;
@@ -80,12 +80,17 @@ namespace CalradiaLink
         ListView lvMembers, lvMods, lvPending, lvPlan;
         ListBox lstOrder;
         Panel hostPanel, memberPanel;
+        Card pendingCard;
+        TableLayoutPanel hostStack;
         ProgressBar progress;
         TabControl tabs;
         NavBar nav;
         Banner banner;
         NotifyIcon tray;
-        Button btnUpdate, btnBackups, btnCoopSettings;
+        Button btnUpdate, btnBackups, btnCoopSettings, btnRelays, btnDetails;
+        Label lblRelay, membersEmpty;
+        Control relayFrame, hostFrame;
+        bool editRelays;
         readonly List<Control> busyDisabled = new List<Control>();
 
         public MainForm(string[] args, string gameDirOverride)
@@ -97,8 +102,10 @@ namespace CalradiaLink
             Font = UiFont;
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96F, 96F);
-            Size = new Size(1080, 790);
-            MinimumSize = new Size(900, 660);
+            var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            float scale = DeviceDpi / 96f;
+            Size = new Size(Math.Min(1220, (int)(work.Width / scale)), Math.Min(800, (int)(work.Height / scale)));
+            MinimumSize = new Size(Math.Min(980, Width), Math.Min(660, Height));
             StartPosition = FormStartPosition.CenterScreen;
             BuildUi();
             Log.Line += s => UI(() =>
@@ -110,6 +117,12 @@ namespace CalradiaLink
             Activated += (s, e) => OnActivatedCheckMods();
             FormClosing += (s, e) =>
             {
+                if (busy && e.CloseReason == CloseReason.UserClosing)
+                {
+                    SetStatus("正在处理文件，请等操作完成后再关闭。");
+                    e.Cancel = true;
+                    return;
+                }
                 SaveFields(); Disconnect(); coopTimer?.Stop(); updateTimer?.Stop(); cache?.Save(); S.Save();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
             };
@@ -124,31 +137,26 @@ namespace CalradiaLink
             ForeColor = Theme.Text;
             try { Icon = Theme.AppIcon; } catch { }
 
-            // ----- 顶栏：图标 + 名字 + 游戏信息 -----
-            var header = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, BackColor = Theme.Surface, Padding = new Padding(18, 12, 18, 2), Margin = new Padding(0) };
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 72, ColumnCount = 4, RowCount = 1,
+                BackColor = Theme.Surface, Padding = new Padding(24, 0, 8, 0), Margin = Padding.Empty };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var logo = new PictureBox { Image = Theme.DrawLogo(40), Size = new Size(40, 40), SizeMode = PictureBoxSizeMode.CenterImage, Margin = new Padding(0, 2, 12, 0) };
-            var title = new Label { AutoSize = true, Font = Theme.Title, Text = AppInfo.Name, Margin = new Padding(0) };
-            var ver = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Small, Margin = new Padding(4, 10, 0, 0),
-                Text = "v" + AppInfo.Version + (Elevation.IsAdmin() ? " · 管理员" : "") };
-            var titleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            titleRow.Controls.Add(title);
-            titleRow.Controls.Add(ver);
-            lblGame = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(2, 2, 0, 0), UseMnemonic = false };
-            var titles = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
-            titles.Controls.Add(titleRow);
-            titles.Controls.Add(lblGame);
-            var dirBtn = Btn("更改游戏目录…", ChangeGameDir);
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var title = new Label { AutoSize = true, Font = Theme.Title, Text = NavBar.Titles[0], Anchor = AnchorStyles.Left, Margin = Padding.Empty };
+            lblGame = new Label { AutoEllipsis = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.TextMuted,
+                Margin = new Padding(18,5,8,0), UseMnemonic = false };
+            var import = BusyBtn("导入整合包", ImportPack, true);
+            import.Anchor = AnchorStyles.Right;
+            import.Padding = new Padding(18,5,18,5);
+            import.Margin = Padding.Empty;
+            header.Controls.Add(title, 0, 0);
+            header.Controls.Add(lblGame, 1, 0);
+            header.Controls.Add(import, 2, 0);
             btnUpdate = Btn("检查更新", OnUpdateButton);
-            var headBtns = Flow(btnUpdate, dirBtn);
-            headBtns.WrapContents = false;
-            headBtns.Margin = new Padding(0, 6, 0, 0);
-            dirBtn.Margin = new Padding(0, 3, 0, 3);
-            header.Controls.Add(logo, 0, 0);
-            header.Controls.Add(titles, 1, 0);
-            header.Controls.Add(headBtns, 2, 0);
+            var folder = BusyBtn("游戏目录", ChangeGameDir, false);
+            var download = BusyBtn("下载完整包", DownloadReleasePack, false);
 
             tabs = new PageTabs { Dock = DockStyle.Fill };
             tabs.TabPages.Add(BuildConnectTab());
@@ -156,21 +164,29 @@ namespace CalradiaLink
             tabs.TabPages.Add(BuildLaunchTab());
             tabs.TabPages.Add(BuildLogTab());
             tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 2) RefreshLaunch(); };
-            nav = new NavBar(tabs) { Badge = NavBadge };
+            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex >= 0) title.Text = NavBar.Titles[tabs.SelectedIndex]; };
+            nav = new NavBar(tabs, download, folder, btnUpdate) { Badge = NavBadge };
+            header.Controls.Add(WindowButtons(nav, header, lblGame, title, nav), 3, 0);
             banner = new Banner();
 
             // ----- 状态栏 -----
-            var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 30, BackColor = Theme.Surface, Padding = new Padding(18, 0, 18, 0) };
+            var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Surface, Padding = new Padding(27, 0, 27, 0) };
             statusBar.Paint += (s, e) => { using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, 0, 0, statusBar.Width, 0); };
             lblStatus = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.TextMuted, AutoEllipsis = true, UseMnemonic = false };
             statusBar.Controls.Add(lblStatus);
 
-            Controls.Add(tabs);
-            Controls.Add(banner);
+            var sheet = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
+            sheet.Controls.Add(tabs);
+            sheet.Controls.Add(banner);
+            sheet.Controls.Add(header);
+            sheet.Controls.Add(statusBar);
+            Controls.Add(sheet);
             Controls.Add(nav);
-            Controls.Add(header);
-            Controls.Add(statusBar);
-            tabs.BringToFront();
+            AllowDrop = true;
+            string DropPath(DragEventArgs e) => e.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Length == 1 &&
+                paths[0].EndsWith(".calpack", StringComparison.OrdinalIgnoreCase) ? paths[0] : null;
+            DragEnter += (s, e) => e.Effect = !busy && DropPath(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            DragDrop += (s, e) => { var file = DropPath(e); if (file != null) ReviewPack(file); };
         }
 
         string NavBadge(int i)
@@ -191,8 +207,8 @@ namespace CalradiaLink
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
             txtNick = Txt();
-            rbHost = new UiToggle { Text = "我开房（房主）" };
-            rbMember = new UiToggle { Text = "我加入（成员）" };
+            rbHost = new UiToggle { Text = "创建房间" };
+            rbMember = new UiToggle { Text = "加入房间" };
             rbHost.CheckedChanged += (s, e) => { UpdateRoleUi(); nav?.Invalidate(); OnRoleChanged(); };
             var roleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 4, 16, 4) };
             roleRow.Controls.Add(rbHost);
@@ -204,9 +220,9 @@ namespace CalradiaLink
             cboMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 16, 4) };
             cboMode.Items.AddRange(new object[]
             {
-                "内置组网 EasyTier（虚拟局域网，要管理员权限）",
-                "Steam P2P（走 Steam 网络，不用装、不用管理员）",
-                "自己填地址（已有 VPN 或公网 IP）",
+                "EasyTier  ·  内置组网（需管理员）",
+                "Steam P2P  ·  好友直连",
+                "手动地址  ·  VPN 或公网",
             });
             cboMode.SelectedIndexChanged += (s, e) =>
             {
@@ -224,37 +240,52 @@ namespace CalradiaLink
             grid.Controls.Add(Lbl("身份"), 2, 0); grid.Controls.Add(roleRow, 3, 0);
             grid.Controls.Add(Lbl("房间名"), 0, 1); grid.Controls.Add(Framed(txtRoom), 1, 1);
             grid.Controls.Add(Lbl("房间密码"), 2, 1); grid.Controls.Add(Framed(txtSecret), 3, 1);
-            grid.Controls.Add(Lbl("联机方式"), 0, 2); grid.Controls.Add(cboMode, 1, 2);
-            grid.Controls.Add(Lbl("中继节点"), 2, 2); grid.Controls.Add(Framed(txtPeers), 3, 2);
-            grid.Controls.Add(lblHostAddr, 0, 3); grid.Controls.Add(cboHost, 1, 3);
-            grid.Controls.Add(lblHostHint, 2, 3); grid.SetColumnSpan(lblHostHint, 2);
+            grid.Controls.Add(Lbl("联机方式"), 0, 2);
+            grid.Controls.Add(new ComboFrame(cboMode), 1, 2);
+            grid.Controls.Add(lblHostHint, 2, 2); grid.SetColumnSpan(lblHostHint, 2);
+            lblRelay = Lbl("中继节点");
+            relayFrame = Framed(txtPeers);
+            hostFrame = new ComboFrame(cboHost);
+            grid.Controls.Add(lblHostAddr, 0, 3); grid.Controls.Add(hostFrame, 1, 3);
+            grid.SetColumnSpan(hostFrame, 3);
+            grid.Controls.Add(lblRelay, 0, 4); grid.Controls.Add(relayFrame, 1, 4);
+            grid.SetColumnSpan(relayFrame, 3);
 
             btnConnect = Btn("连接", () => Connect(), ButtonKind.Primary);
             btnConnect.MinimumSize = new Size(88, 32);
             btnDisconnect = Btn("断开", Disconnect);
             btnEtDownload = Btn("下载组网组件", () => DownloadEasyTier(null));
-            lblConn = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(6, 10, 3, 3), Text = "未连接", UseMnemonic = false };
+            lblConn = new Label { AutoSize = true, Font = BoldFont, ForeColor = Theme.TextMuted, Margin = new Padding(6, 10, 3, 3), Text = "未连接", UseMnemonic = false };
             btnCopySteamId = Btn("复制我的 Steam ID", CopySteamId);
-            chkAutoConnect = new CheckBox { Text = "打开助手时自动连上次的房间", AutoSize = true, Margin = new Padding(0, 10, 16, 3), ForeColor = Theme.TextMuted };
-            var actions = Flow(btnConnect, btnDisconnect, btnEtDownload, btnCopySteamId, Btn("连接详情", ShowPeers), chkAutoConnect, lblConn);
+            chkAutoConnect = new CheckBox { Text = "自动重连上次的房间", AutoSize = true, Margin = new Padding(0, 10, 16, 3), ForeColor = Theme.TextMuted };
+            btnRelays = Btn("中继设置", () => { editRelays = !editRelays; UpdateRoleUi(); }, ButtonKind.Ghost);
+            btnDetails = Btn("连接详情", ShowPeers);
+            var actions = Flow(btnConnect, btnDisconnect, btnEtDownload, btnCopySteamId, btnDetails, btnRelays, chkAutoConnect, lblConn);
             actions.Margin = new Padding(0, 10, 0, 0);
-            var roomCard = new Card("房间", VStack((grid, 0), (actions, 0)));
+            var roomCard = new Card("连接设置", VStack((grid, 0), (actions, 0)));
 
             // ----- Coop 房间：房主开没开服务器、怎么进 -----
-            lblCoopState = new Label { AutoSize = true, Font = Theme.Big, Margin = new Padding(0, 0, 0, 4), UseMnemonic = false };
+            lblCoopState = new Label { AutoSize = true, Font = Theme.Big, Margin = new Padding(0, 0, 0, 9), UseMnemonic = false };
             lblCoopDetail = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(0, 0, 0, 4), UseMnemonic = false };
-            lblGameAddr = new Label { AutoSize = true, Margin = new Padding(0, 0, 0, 6), UseMnemonic = false };
+            lblGameAddr = new Label { AutoSize = true, Margin = new Padding(0, 4, 0, 12), UseMnemonic = false };
             btnCopyCoopAddr = Btn("复制直连地址", CopyCoopAddress);
             btnCopyCoopPwd = Btn("复制 Coop 密码", CopyCoopPassword);
             btnBackups = Btn("存档备份", ShowBackups);
             btnCoopSettings = Btn("服务器设置", ShowCoopSettings);
             var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, BusyBtn("启动骑砍2", () => { tabs.SelectedIndex = 2; Launch(); }, false),
-                Btn("联机体检", ShowCheckup, ButtonKind.Primary), btnBackups, btnCoopSettings, Btn("Coop 中英对照", ShowCoopGlossary));
+                Btn("联机体检", ShowCheckup), btnBackups, btnCoopSettings);
             Theme.CollapseWhenEmpty(lblCoopDetail);
-            var coopCard = new Card("Coop 房间", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
+            var coopCard = new Card("Coop 服务器", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
 
-            lvMembers = MakeList(false, ("昵称", 84), ("地址", 142), ("延迟", 54), ("版本", 56), ("整合包", 104), ("身份", 40));
-            var membersCard = new Card("房间成员", lvMembers);
+            lvMembers = MakeList(false, ("昵称", 78), ("线路", 62), ("延迟", 64), ("版本", 62), ("整合包", 76), ("身份", 48));
+            lvMembers.ShowItemToolTips = true;
+            membersEmpty = new Label { Text = "连接房间后，成员和同步状态会显示在这里。", Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.TextMuted };
+            var people = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            people.Controls.Add(membersEmpty);
+            people.Controls.Add(lvMembers);
+            lvMembers.Visible = false;
+            var membersCard = new Card("房间成员", people);
 
             // 下半部分左右分：Coop 房间 | 房间成员
             var lower = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
@@ -274,38 +305,45 @@ namespace CalradiaLink
         TabPage BuildPackTab()
         {
             var page = NewPage("整合包");
-            lblPack = new Label { AutoSize = true, Font = Theme.Big, Margin = new Padding(2, 0, 3, 10), Text = "还没有整合包", UseMnemonic = false };
+            lblPack = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Body, Margin = new Padding(2, 0, 3, 14), Text = "还没有整合包", UseMnemonic = false };
 
             // ----- 房主 -----
             txtPackName = Txt();
             var nameBox = Framed(txtPackName, 190);
             nameBox.Margin = new Padding(0, 3, 10, 3);
-            var hostTools = Flow(Lbl("整合包名称"), nameBox,
-                Btn("用官方启动器里勾选的", UseLauncherSelection),
+            var hostTools = Flow(Lbl("名称"), nameBox,
+                Btn("从启动器导入", UseLauncherSelection),
                 Btn("上移", () => MoveSelected(-1)), Btn("下移", () => MoveSelected(1)),
                 Btn("自动排序", AutoSort), Btn("Coop 联机模式", CoopPreset), BusyBtn("发布整合包", Publish, true));
             var hostHint = new Label
             {
                 AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(0, 4, 3, 8),
-                Text = "勾选要一起玩的模组（官方模块也在里面），顺序就是加载顺序。装了新模组会自动提醒你；改完点「发布整合包」，成员那边会自动收到提醒。",
+                Text = "按列表顺序加载。勾选本地 Coop 后，发布和导出会带上客户端文件。请在授权范围内分享。",
             };
-            lvMods = MakeList(true, ("模组", 230), ("Id", 210), ("版本", 100), ("来源", 80), ("状态", 160));
-            lvMods.ItemChecked += (s, e) => { if (!suppressCheck) SyncHostOrderFromList(); };
+            lvMods = MakeList(true, ("模组", 212), ("Id", 195), ("版本", 98), ("来源", 78), ("状态", 136));
+            lvMods.ItemChecked += (s, e) =>
+            {
+                if (suppressCheck) return;
+                SyncHostOrderFromList();
+                if (e.Item.Tag is ModuleInfo info && e.Item.SubItems.Count == 5)
+                    e.Item.SubItems[4].Text = ModItem(info, e.Item.Checked).SubItems[4].Text;
+            };
 
             lvPending = MakeList(false, ("提交人", 110), ("模组", 220), ("版本", 100), ("大小", 90), ("时间", 110));
             var pendingTools = Flow(BusyBtn("接受并发布", AcceptPending, true), BusyBtn("拒绝", RejectPending, false), Btn("刷新", RefreshPending));
             pendingTools.Margin = new Padding(0, 8, 0, 0);
-            var modsCard = new Card("整合包里的模组", VStack((hostTools, 0), (hostHint, 0), (lvMods, 100)));
-            var pendingCard = new Card("成员提交的模组（等你确认）", VStack((lvPending, 100), (pendingTools, 0)));
+            var modsCard = new Card("模组与加载顺序", VStack((hostTools, 0), (hostHint, 0), (lvMods, 100)));
+            pendingCard = new Card("待审核的模组", VStack((lvPending, 100), (pendingTools, 0)));
 
             hostPanel = new Panel { Dock = DockStyle.Fill };
-            hostPanel.Controls.Add(VStack((modsCard, 66), (pendingCard, 34)));
+            hostStack = VStack((modsCard, 66), (pendingCard, 34));
+            hostPanel.Controls.Add(hostStack);
 
             // ----- 成员 -----
             var memberTools = Flow(BusyBtn("一键同步", SyncNow, true), BusyBtn("检查更新", () => CheckPlan(true), false),
                 BusyBtn("把我的模组提交给房主…", SubmitMine, false), BusyBtn("获取 / 更新 Coop…", () => GetCoop(null), false));
             lblPlanWarn = new Label { AutoSize = true, ForeColor = Theme.Danger, Margin = new Padding(0, 4, 3, 6), UseMnemonic = false };
-            lvPlan = MakeList(false, ("模组", 220), ("房主的版本", 100), ("我的版本", 100), ("状态", 200), ("要下载", 90), ("备注", 260));
+            lvPlan = MakeList(false, ("模组", 180), ("房主版本", 92), ("我的版本", 92), ("状态", 160), ("需下载", 84), ("备注", 180));
             lvPlan.DoubleClick += (s, e) => OpenSelfInstallPage();
             Theme.CollapseWhenEmpty(lblPlanWarn);
             memberPanel = new Panel { Dock = DockStyle.Fill };
@@ -323,7 +361,7 @@ namespace CalradiaLink
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.Controls.Add(BusyBtn("导出整合包文件…", ExportPack, false), 0, 0);
-            bottom.Controls.Add(BusyBtn("导入整合包文件…", ImportPack, false), 1, 0);
+            bottom.Controls.Add(BusyBtn("下载完整包", DownloadReleasePack, false), 1, 0);
             bottom.Controls.Add(progress, 2, 0);
             bottom.Controls.Add(lblProgress, 3, 0);
 
@@ -344,19 +382,19 @@ namespace CalradiaLink
             rbPlayOnline = PlayBtn("Coop 联机", Settings.PlayOnline);
             rbPlaySingle = PlayBtn("单机模组", Settings.PlaySingle);
             lblPlayHint = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(8, 10, 3, 3), UseMnemonic = false };
-            var playCard = new Card("玩法", Flow(rbPlayOnline, rbPlaySingle, lblPlayHint));
+            var playCard = new Card(null, Flow(rbPlayOnline, rbPlaySingle, lblPlayHint));
 
             lblLaunchInfo = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(0, 0, 3, 4), UseMnemonic = false };
             lblLaunchWarn = new Label { AutoSize = true, ForeColor = Theme.Danger, Margin = new Padding(0, 0, 3, 6), UseMnemonic = false };
-            lstOrder = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 24 };
+            lstOrder = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 30 };
             lstOrder.DrawItem += DrawOrderItem;
             Theme.CollapseWhenEmpty(lblLaunchWarn);
             lblCoopGuide = new Label { AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 10, 3, 0), Visible = false, UseMnemonic = false };
-            var orderCard = new Card("这次会加载的模组", VStack((lblLaunchInfo, 0), (lblLaunchWarn, 0), (lstOrder, 100), (lblCoopGuide, 0)));
+            var orderCard = new Card("加载顺序", VStack((lblLaunchInfo, 0), (lblLaunchWarn, 0), (lstOrder, 100), (lblCoopGuide, 0)));
 
             chkWriteLauncher = new CheckBox
             {
-                Text = "同时写入官方启动器的模组设置（从 Steam 邀请直接进游戏时也用这套模组）",
+                Text = "同步到官方启动器，接受 Steam 邀请时沿用这套模组",
                 AutoSize = true, Margin = new Padding(0, 8, 3, 0), ForeColor = Theme.TextMuted,
             };
             var launch = BusyBtn("启动骑砍2", Launch, true);
@@ -399,7 +437,7 @@ namespace CalradiaLink
         }
 
         // ---------- 小工具 ----------
-        static TabPage NewPage(string text) => new TabPage(text) { Padding = new Padding(16, 14, 16, 4), BackColor = Theme.Page, UseVisualStyleBackColor = false };
+        static TabPage NewPage(string text) => new TabPage(text) { Padding = new Padding(24, 6, 24, 6), BackColor = Theme.Page, UseVisualStyleBackColor = false };
         static TextBox Txt() => new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 16, 4) };
         static Label Lbl(string t) => new Label { Text = t, AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(0, 4, 10, 4), Anchor = AnchorStyles.Left };
 
@@ -417,7 +455,7 @@ namespace CalradiaLink
             return b;
         }
 
-        /// <summary>忙的时候会被禁用的按钮。primary = 蓝色主按钮。</summary>
+        /// <summary>忙的时候会被禁用的按钮。primary = 主按钮。</summary>
         Button BusyBtn(string text, Action onClick, bool primary)
         {
             var b = Btn(text, onClick, primary ? ButtonKind.Primary : ButtonKind.Secondary);
@@ -475,7 +513,7 @@ namespace CalradiaLink
         }
 
         /// <summary>后台执行耗时操作，期间禁用相关按钮，出错弹窗。</summary>
-        void RunBusy(string what, Action work, Action done = null)
+        void RunBusy(string what, Action work, Action done = null, Action failed = null)
         {
             if (busy) { MessageBox.Show(this, "还有操作在进行，请稍等。", AppInfo.Name); return; }
             busy = true;
@@ -497,6 +535,7 @@ namespace CalradiaLink
                     progress.Value = 0;
                     if (err != null)
                     {
+                        failed?.Invoke();
                         Log.Error(what + "失败", err);
                         SetStatus(what + "失败：" + err.Message);
                         MessageBox.Show(this, what + "失败：\r\n\r\n" + err.Message, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -551,8 +590,10 @@ namespace CalradiaLink
                 banner.ShowBanner(BannerKind.Success, "updated", $"助手已经更新到 v{AppInfo.Version}。",
                     ("看看更新了啥", () => OpenUrl(Updater.ReleasesPage + "/tag/v" + AppInfo.Version, Updater.ReleasesPage)));
             }
-            if (startArgs.Contains("--autoconnect")) BeginInvoke((Action)(() => Connect()));
-            else if (S.AutoConnect && S.ConnectedOnce && game != null) BeginInvoke((Action)TryAutoConnect);
+            string file = startArgs.FirstOrDefault(a => a.EndsWith(".calpack", StringComparison.OrdinalIgnoreCase) && File.Exists(a));
+            if (file != null) BeginInvoke((Action)(() => ReviewPack(file)));
+            else if (startArgs.Contains("--autoconnect")) BeginInvoke((Action)(() => Connect()));
+            else if (!startArgs.Contains("--no-connect") && S.AutoConnect && S.ConnectedOnce && game != null) BeginInvoke((Action)TryAutoConnect);
         }
 
         void LoadGame(string dir)
@@ -560,7 +601,7 @@ namespace CalradiaLink
             game = GameLocator.Locate(dir);
             if (game == null) { lblGame.Text = "没找到骑砍2"; return; }
             idx = ModuleScanner.Scan(game);
-            lblGame.Text = $"骑砍2 {game.Describe()} · {game.Dir} · {idx.All.Count} 个模块";
+            lblGame.Text = $"骑马与砍杀 2   {game.Version}    ·    {idx.All.Count} 个模块";
             Log.Info($"找到游戏：{game.Dir}，版本 {game.Describe()}，{idx.All.Count} 个模块" + (game.WorkshopDir != null ? "（含创意工坊）" : ""));
         }
 
@@ -568,7 +609,7 @@ namespace CalradiaLink
         {
             if (game == null) return;
             idx = ModuleScanner.Scan(game);
-            UI(() => lblGame.Text = $"骑砍2 {game.Describe()} · {game.Dir} · {idx.All.Count} 个模块");
+            UI(() => lblGame.Text = $"骑马与砍杀 2   {game.Version}    ·    {idx.All.Count} 个模块");
         }
 
         void ChangeGameDir()
@@ -613,17 +654,24 @@ namespace CalradiaLink
             string mode = Mode;
             bool etMode = mode == Settings.ModeEasyTier, steamMode = mode == Settings.ModeSteam;
             cboHost.Enabled = !host && !etMode && !connected;
+            hostFrame.Visible = lblHostAddr.Visible = !host && !etMode;
+            btnRelays.Visible = etMode && !connected;
+            btnRelays.Text = editRelays ? "收起中继" : "中继设置";
+            relayFrame.Visible = lblRelay.Visible = etMode && editRelays && !connected;
+            btnConnect.Visible = !connected;
+            btnDisconnect.Visible = btnDetails.Visible = connected;
+            if (!connected) { membersEmpty.Visible = true; lvMembers.Visible = false; }
             txtPeers.Enabled = etMode && !connected;
             rbHost.Enabled = rbMember.Enabled = !connected;
             cboMode.Enabled = !connected;
             btnConnect.Enabled = !connected;
             btnDisconnect.Enabled = connected;
-            btnEtDownload.Visible = etMode && !et.Installed;
+            btnEtDownload.Visible = etMode && !connected && !et.Installed;
             btnCopySteamId.Visible = steamMode && host;
             lblHostAddr.Text = steamMode ? "房主 Steam ID" : "房主地址";
-            if (etMode) lblHostHint.Text = "内置组网不用填，同一房间会自动找到房主";
+            if (etMode) lblHostHint.Text = "同一房间自动发现房主，无需填写地址。";
             else if (steamMode) lblHostHint.Text = host
-                ? "点「复制我的 Steam ID」发给朋友；房间名和密码可不填"
+                ? "把 Steam ID 发给朋友即可，房间名和密码可选。"
                 : "点箭头从 Steam 好友里选房主，或粘贴房主的 Steam ID";
             else lblHostHint.Text = host ? "把你的 IP（VPN 里的或公网的）告诉朋友" : "例：10.0.0.5 或 1.2.3.4:47800（自己的 VPN 或公网 IP）";
             RefreshPackLabel();
@@ -926,18 +974,21 @@ namespace CalradiaLink
                 string ver = m.GameVersion ?? "?";
                 if (host != null && !string.Equals(m.GameVersion, host.GameVersion, StringComparison.OrdinalIgnoreCase)) ver += " ⚠不一致";
                 string packText;
-                if (m.IsHost) packText = host != null && host.HasPack ? $"第 {host.PackRevision} 版（房主）" : "还没发布";
+                if (m.IsHost) packText = host != null && host.HasPack ? $"第 {host.PackRevision} 版" : "还没发布";
                 else if (host == null || !host.HasPack) packText = "—";
                 else if (m.PackHash == host.PackHash) packText = "✔ 已同步";
-                else packText = m.PackRevision > 0 ? $"⚠ 还是第 {m.PackRevision} 版，需同步" : "⚠ 未同步";
+                else packText = m.PackRevision > 0 ? $"⚠ 第{m.PackRevision}版" : "⚠ 未同步";
                 var it = new ListViewItem(new[]
                 {
-                    m.Nick, S.ConnMode == Settings.ModeSteam && (m.Ip == "127.0.0.1" || m.Ip == "::1") ? "Steam P2P" : (m.Ip ?? "") + (RouteKind(m) is string rk ? " · " + rk : ""),
+                    m.Nick, S.ConnMode == Settings.ModeSteam && (m.Ip == "127.0.0.1" || m.Ip == "::1") ? "Steam P2P" : (RouteKind(m) ?? (m.Ip == et.MyIp ? "本机" : "—")),
                     LatencyText(m), ver, packText, m.IsHost ? "房主" : "成员",
                 });
+                it.ToolTipText = m.Nick + "    " + m.Ip + "    " + ver + "    " + packText;
                 if (ver.Contains("⚠") || packText.Contains("⚠")) it.ForeColor = Theme.Warning;
                 lvMembers.Items.Add(it);
             }
+            membersEmpty.Visible = lvMembers.Items.Count == 0;
+            lvMembers.Visible = lvMembers.Items.Count != 0;
             lvMembers.EndUpdate();
         }
 
@@ -1157,7 +1208,7 @@ namespace CalradiaLink
                 return $"进游戏 → 主菜单「Join Co-op Sandbox」→「Steam Lobbies」→ 找 {h?.Nick ?? "房主"} 的房间{pw}。第一次进会先建自己的角色。";
             }
             if (addr == null) return $"进游戏 → 主菜单「Join Co-op Sandbox」→「Direct」→ 填房主的 IP{pw}。房主那边要放行 / 映射 UDP {CoopSupport.DirectPort}。";
-            return $"进游戏 → 主菜单「Join Co-op Sandbox」→「Direct」→ 地址填 {addr}（不用填端口）{pw}。第一次进会先建自己的角色。";
+            return $"主菜单选「Join Co-op Sandbox」→「Direct」，填入 {addr}{pw}。";
         }
 
         void ShowCoopCard()
@@ -1174,8 +1225,8 @@ namespace CalradiaLink
                 if (st == null)
                 {
                     state = "○  你还没开 Coop 服务器"; color = Theme.TextMuted;
-                    steps = "开房：点「启动骑砍2」→ 主菜单「Host Co-op Sandbox」→ 选一个「沙盒」存档 → 设密码 → Host。"
-                        + "开好后成员的助手会自动显示" + (addr != null ? "直连地址和" : "") + "密码，并提醒他们进来。";
+                    steps = "启动游戏后选「Host Co-op Sandbox」，选择沙盒存档，设置密码并开服。"
+                        + "成员的助手会显示" + (addr != null ? "直连地址和" : "") + "密码。";
                 }
                 else
                 {
@@ -1219,7 +1270,7 @@ namespace CalradiaLink
                 }
             }
             if (game != null && CoopSupport.Copies(idx).Count == 0)
-                steps = "你还没装 Coop：点「获取 / 更新 Coop…」一键安装，或到「启动游戏」页点「Coop 联机」。\r\n" + steps;
+                steps = "点左侧「下载完整包」，或在右上角导入已有的 .calpack 文件。";
             lblCoopState.Text = state;
             lblCoopState.ForeColor = color;
             lblCoopDetail.Text = detail;
@@ -1326,8 +1377,8 @@ namespace CalradiaLink
             var fresh = idx.All.Where(m => !m.Official && !S.KnownMods.Contains(m.Id, StringComparer.OrdinalIgnoreCase) && !hostOrder.Any(x => ModuleIndex.Eq(x, m.Id)))
                 .GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
             if (fresh.Count == 0) { if (banner.Tag2 == "newmods") banner.HideBanner(); return; }
-            string names = string.Join("、", fresh.Take(5).Select(m => m.Name)) + (fresh.Count > 5 ? $" 等 {fresh.Count} 个" : "");
-            banner.ShowBanner(BannerKind.Info, "newmods", $"发现新装的模组：{names}。要和朋友一起玩，就加进整合包并发布，成员的助手会收到提醒、一键同步。",
+            string names = string.Join("、", fresh.Take(3).Select(m => m.Name)) + (fresh.Count > 3 ? $" 等 {fresh.Count} 个" : "");
+            banner.ShowBanner(BannerKind.Info, "newmods", $"发现新装的模组：{names}。",
                 ("加进整合包并发布", () => AddModsAndPublish(fresh.Select(m => m.Id).ToList())),
                 ("这次不加", () => { MarkKnown(fresh.Select(m => m.Id)); banner.HideBanner(); }));
         }
@@ -1440,7 +1491,7 @@ namespace CalradiaLink
         void MarkUpdateButton(string tag)
         {
             btnUpdate.Text = "更新到 " + (tag.StartsWith("v") ? tag : "v" + tag);
-            if (btnUpdate is UiButton ub) ub.Kind = ButtonKind.Primary;
+            if (btnUpdate is UiButton ub) ub.Glyph = "\uE898";
             btnUpdate.Font = Theme.Bold;
         }
 
@@ -1776,7 +1827,7 @@ namespace CalradiaLink
             MessageBox.Show(this,
                 $"已切到 Coop 联机（Coop {coop.Version}，{coop.SourceText}）：只勾了官方模块和 Coop" +
                 (third.Count > 0 ? $"，取消了另外 {third.Count} 个模组（它们还在你的 Modules 里，以后可以再勾回来）" : "") + "。\r\n\r\n" +
-                "接下来：\r\n1. 点「发布整合包」。\r\n2. 朋友连上后，助手会提示他们装同一版本的 Coop（Coop 不允许转发，每人自己装，点一下就行）。\r\n" +
+                "接下来：\r\n1. 点「发布整合包」。\r\n2. 勾选本地 Coop 后，朋友可直接同步或导入。创意工坊版仍需各自订阅。\r\n" +
                 "3. 「启动游戏」页有进游戏后怎么开房、加入的步骤。注意新开档要选「沙盒」，别选「战役」（战役存档不能开房）。",
                 AppInfo.Name);
         }
@@ -1790,7 +1841,7 @@ namespace CalradiaLink
             string want = remotePack?.FindMod(CoopSupport.ModuleId)?.Version;
             if (rbMember.Checked && want != null) now += $"\r\n房主的整合包用的是 {want}。";
             int choice = Choose("获取 / 更新 Bannerlord Coop",
-                now + "\r\n\r\nCoop 的许可证不允许别人转发，所以每个人自己装（两种都是官方渠道）：\r\n" +
+                now + "\r\n\r\n含 Coop 的整合包已包含安装文件。需要单独安装时可选官方渠道：\r\n" +
                 "· 从官方发布页下载：助手从 GitHub 下载最新正式版（约 13 MB，校验 SHA256 后装进 Modules\\Coop，旧的先备份）。\r\n" +
                 "· 创意工坊订阅：在 Steam 里订阅，Steam 会自动下载和更新。\r\n\r\n大家用同一种来源最省心，版本必须一致。",
                 "从官方发布页下载安装", "打开创意工坊页面", "取消");
@@ -1824,7 +1875,7 @@ namespace CalradiaLink
             if (self.Count == 0) return;
             if (self.Any(x => CoopSupport.IsCoop(x.Mod.Id)))
             {
-                if (MessageBox.Show(this, "文件都同步好了，还差 Coop 要你自己装（它的许可证不允许房主转发）。现在装吗？", AppInfo.Name, MessageBoxButtons.YesNo) == DialogResult.Yes)
+                if (MessageBox.Show(this, "这个整合包仅记录了 Coop 版本。现在单独安装吗？", AppInfo.Name, MessageBoxButtons.YesNo) == DialogResult.Yes)
                     GetCoop(null);
             }
             else
@@ -1959,6 +2010,8 @@ namespace CalradiaLink
             else if (inPack && !check) state = "将从整合包移除";
             else if (check) state = "新加入（未发布）";
             if (check && CoopSupport.IsSelfInstall(m)) state += (state.Length > 0 ? " · " : "") + "成员各自安装";
+            else if (check && CoopSupport.IsCoop(m.Id))
+                state = pm != null && !pm.SelfInstall && pm.Version == m.Version ? "已含完整文件" : "发布时自动打包";
             if (idx.FindAll(m.Id).Count > 1) state = "⚠ 本地和创意工坊重复";
             var it = new ListViewItem(new[] { m.Name, m.Id, m.Version, m.SourceText, state }) { Checked = check, Tag = m };
             if (m.Official) it.ForeColor = Theme.TextMuted;
@@ -2004,6 +2057,7 @@ namespace CalradiaLink
             if (game == null) return;
             SaveFields();
             SyncHostOrderFromList();
+            Rescan();
             if (!hostOrder.Any(x => ModuleIndex.Eq(x, "Native")))
             {
                 if (MessageBox.Show(this, "没有勾选官方的 Native 模块，游戏多半进不去。确定要这样发布吗？", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
@@ -2011,6 +2065,8 @@ namespace CalradiaLink
             var warnings = new List<string>();
             var order = LoadOrder.Sort(hostOrder, idx, hostOrder, warnings);
             warnings.AddRange(CoopSupport.Check(order, idx));
+            if (CoopSupport.InOrder(order) && idx.Find("Coop")?.IsWorkshop == false)
+                warnings.Add("发布后，成员可同步本地 Coop 文件。请仅在已获许可的范围内分发。");
             if (warnings.Count > 0 &&
                 MessageBox.Show(this, "有这些问题：\r\n\r\n" + string.Join("\r\n", warnings) + "\r\n\r\n仍然发布吗？", AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes)
                 return;
@@ -2042,12 +2098,19 @@ namespace CalradiaLink
             });
         }
 
+        static string ShortPack(Modpack p)
+        {
+            var c = p.FindMod("Coop");
+            string has = c != null && !c.SelfInstall ? $"    ·    含 Coop {c.Version}" : "";
+            return $"{p.Name}    /    第 {p.Revision} 版    ·    {p.Mods.Count} 个模组    ·    {Fmt.Size(p.ModsSize())}" + has;
+        }
+
         void RefreshPackLabel()
         {
             if (rbMember.Checked && remotePack != null)
-                lblPack.Text = "房主的整合包：" + remotePack.Summary();
+                lblPack.Text = ShortPack(remotePack);
             else if (pack != null)
-                lblPack.Text = (rbHost.Checked ? "已发布：" : "本机的整合包：") + pack.Summary();
+                lblPack.Text = ShortPack(pack);
             else
                 lblPack.Text = rbHost.Checked ? "还没发布整合包" : "还没同步过整合包";
         }
@@ -2058,6 +2121,8 @@ namespace CalradiaLink
         {
             var tmp = new SyncServer { PendingDir = AppPaths.PendingDir };
             pendingCache = tmp.ListPending();
+            pendingCard.Visible = pendingCache.Count > 0;
+            hostStack.RowStyles[1].Height = pendingCache.Count == 0 ? 0 : 34;
             lvPending.Items.Clear();
             foreach (var p in pendingCache)
                 lvPending.Items.Add(new ListViewItem(new[] { p.Nick, p.Name + "（" + p.Id + "）", p.Version, Fmt.Size(p.Size), p.Time }) { Tag = p });
@@ -2194,6 +2259,12 @@ namespace CalradiaLink
             }, () =>
             {
                 ShowPlan(plan);
+                if (plan.Ready && !plan.GameVersionMismatch && CoopSupport.InOrder(plan.Pack.LoadOrder)
+                    && plan.Pack.LoadOrder.All(id => idx.Find(id) != null))
+                {
+                    S.PlayMode = Settings.PlayOnline;
+                    S.Save();
+                }
                 RefreshLaunch();
                 RefreshHostMods();
                 PresenceTick();
@@ -2212,7 +2283,7 @@ namespace CalradiaLink
         {
             var c = client;
             if (c == null) { MessageBox.Show(this, "先在「联机」页连上房主。", AppInfo.Name); return; }
-            var candidates = idx.All.Where(m => !m.Official && !CoopSupport.IsSelfInstall(m)).OrderBy(m => m.Name).ToList();
+            var candidates = idx.All.Where(m => !m.Official && !CoopSupport.IsSelfInstall(m) && !CoopSupport.IsHostManaged(m.Id)).OrderBy(m => m.Name).ToList();
             if (candidates.Count == 0)
             {
                 MessageBox.Show(this, "你的 Modules 里没有可以提交的第三方模组。\r\n创意工坊模组和 Coop 不用提交：告诉房主去订阅/安装，房主勾上后发布即可。", AppInfo.Name);
@@ -2227,7 +2298,7 @@ namespace CalradiaLink
                     lv.Items.Add(new ListViewItem(new[] { m.Name + (inRemote ? "（整合包里已有）" : ""), m.Id, m.Version }) { Tag = m });
                 }
                 var ok = new Button { Text = "提交", DialogResult = DialogResult.OK, AutoSize = true, Padding = new Padding(10, 3, 10, 3) };
-                var hint = new Label { Text = "选一个你本机装好的模组，整个文件夹会发给房主，房主同意后大家都会同步到。\r\n（创意工坊模组和 Coop 不在这里：它们要各自订阅/安装，告诉房主即可。）", AutoSize = true, Margin = new Padding(3, 6, 3, 6) };
+                var hint = new Label { Text = "选一个你本机装好的模组，整个文件夹会发给房主，房主同意后大家都会同步到。\r\n（创意工坊模组由各人订阅，Coop 版本由房主统一管理。）", AutoSize = true, Margin = new Padding(3, 6, 3, 6) };
                 dlg.Controls.Add(VStack((hint, 0), (lv, 100), (Flow(ok), 0)));
                 dlg.AcceptButton = ok;
                 if (dlg.ShowDialog(this) != DialogResult.OK || lv.SelectedItems.Count == 0) return;
@@ -2246,55 +2317,100 @@ namespace CalradiaLink
         // =====================================================================
         void ExportPack()
         {
+            if (game == null) return;
             if (pack == null) { MessageBox.Show(this, "还没有整合包（房主先发布，成员先同步）。", AppInfo.Name); return; }
             using (var d = new SaveFileDialog { Filter = "整合包文件 (*.calpack)|*.calpack", FileName = PathUtil.SafeName(pack.Name) + $"-第{pack.Revision}版.calpack" })
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 string path = d.FileName;
                 var p = pack;
-                RunBusy("导出整合包", () => Installer.Export(p, idx, path, cache, SetStatus, SetProgress),
+                RunBusy("导出整合包", () => Installer.Export(p, ModuleScanner.Scan(game), path, cache, SetStatus, SetProgress),
                     () =>
                     {
                         SetStatus("已导出：" + path);
-                        MessageBox.Show(this, $"已导出到：\r\n{path}\r\n\r\n可以发网盘、QQ/微信文件、GitHub Release，朋友用「导入整合包文件」装上。\r\n注意：别公开分享别人做的模组，私下给朋友用。", AppInfo.Name);
+                        MessageBox.Show(this, $"已导出到：\r\n{path}\r\n\r\n朋友可直接导入此文件。请在模组作者授权的范围内分享。", AppInfo.Name);
                     });
             }
         }
 
+        void DownloadReleasePack()
+        {
+            if (game == null) { ChangeGameDir(); if (game == null) return; }
+            tabs.SelectedIndex = 1;
+            string path = null;
+            RunBusy("下载完整包", () =>
+            {
+                var release = Updater.QueryLatest();
+                path = Updater.DownloadPack(release, S.GithubMirror, SetStatus, SetProgress);
+            }, () => ReviewPack(path, true));
+        }
+
         void ImportPack()
         {
-            if (game == null) return;
+            if (game == null) { ChangeGameDir(); if (game == null) return; }
             using (var d = new OpenFileDialog { Filter = "整合包文件 (*.calpack)|*.calpack|所有文件|*.*" })
+                if (d.ShowDialog(this) == DialogResult.OK) ReviewPack(d.FileName);
+        }
+
+        void ReviewPack(string path, bool temporary = false)
+        {
+            void Cleanup() { if (temporary) Updater.ClearPackDownload(path); }
+            if (game == null || busy) { Cleanup(); return; }
+            tabs.SelectedIndex = 1;
+            Modpack m = null;
+            SyncPlan plan = null;
+            RunBusy("检查整合包", () =>
             {
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                string path = d.FileName;
-                Modpack m;
-                SyncPlan plan;
-                try
+                m = ZipFetcher.ReadManifest(path);
+                Rescan();
+                plan = Installer.Plan(m, game, idx, cache);
+            }, () =>
+            {
+                bool online = CoopSupport.InOrder(m.LoadOrder);
+                string q = $"{m.Summary()}\r\n\r\n将安装或更新 {plan.NeedCount} 个模组（{Fmt.Size(plan.TotalBytes)}）。被替换的文件会先备份。"
+                    + (online ? "\r\n文件齐全且游戏版本一致时，助手将选中 Coop 联机模式。" : "")
+                    + (plan.Warnings.Count > 0 ? "\r\n\r\n" + string.Join("\r\n", plan.Warnings) : "")
+                    + "\r\n\r\n请确认来源可信。继续导入吗？";
+                if (MessageBox.Show(this, q, AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes)
                 {
-                    m = ZipFetcher.ReadManifest(path);
-                    plan = Installer.Plan(m, game, idx, cache);
+                    Cleanup();
+                    SetStatus("已取消导入");
+                    return;
                 }
-                catch (Exception ex) { MessageBox.Show(this, "读取失败：" + ex.Message, AppInfo.Name); return; }
-                string q = $"导入 {m.Summary()}\r\n\r\n需要安装/更新 {plan.NeedCount} 个模组（{Fmt.Size(plan.TotalBytes)}）。被替换的旧文件会备份。"
-                           + (plan.Warnings.Count > 0 ? "\r\n\r\n" + string.Join("\r\n", plan.Warnings) : "") + "\r\n\r\n继续吗？";
-                if (MessageBox.Show(this, q, AppInfo.Name, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                 RunBusy("导入整合包", () =>
                 {
                     using (var zf = new ZipFetcher(path)) Installer.Apply(plan, game, zf, cache, SetStatus, SetProgress);
                     Rescan();
+                    plan = Installer.Plan(m, game, idx, cache);
+                    if (plan.NeedCount > 0) throw new InvalidDataException("文件未全部校验通过。请重新导入。");
                     Json.Save(AppPaths.PackFile, m);
                     pack = m;
                 }, () =>
                 {
-                    hostOrder = pack.LoadOrder.ToList();
+                    Cleanup();
+                    hostOrder = m.LoadOrder.ToList();
+                    txtPackName.Text = m.Name;
+                    MarkKnown(m.Mods.Select(x => x.Id));
                     RefreshHostMods();
                     RefreshPackLabel();
+                    bool ready = plan.Ready && !plan.GameVersionMismatch && m.LoadOrder.All(id => idx.Find(id) != null);
+                    if (ready && online) { S.PlayMode = Settings.PlayOnline; S.Save(); }
                     RefreshLaunch();
-                    SetStatus("导入完成：" + m.Summary());
+                    SetStatus("导入完成 · " + m.Summary());
+                    if (ready && online)
+                    {
+                        tabs.SelectedIndex = 2;
+                        banner.ShowBanner(BannerKind.Success, "imported", $"已装好 {m.Mods.Count} 个模组，已选中 Coop 联机。");
+                    }
+                    else if (!ready)
+                    {
+                        string detail = string.Join("  ", plan.Warnings);
+                        banner.ShowBanner(BannerKind.Warning, "imported", "仍需检查模组或游戏版本。" + detail);
+                        PromptSelfInstall(plan);
+                    }
                     PresenceTick();
-                });
-            }
+                }, Cleanup);
+            }, Cleanup);
         }
 
         // =====================================================================
@@ -2406,7 +2522,7 @@ namespace CalradiaLink
             foreach (var id in order)
             {
                 var m = idx.Find(id);
-                lstOrder.Items.Add(m != null ? $"{i++,2}. {m.Name}  ({m.Id} {m.Version}) [{m.SourceText}]" : $"{i++,2}. ✗ 缺少 {id}");
+                lstOrder.Items.Add(m != null ? $"{i++,2}. {m.Name}    {m.Version}   ·   {m.SourceText}" : $"{i++,2}. ✗ 缺少 {id}");
                 if (m == null) warn.Add("缺少模组 " + id);
             }
             lstOrder.EndUpdate();
@@ -2430,13 +2546,15 @@ namespace CalradiaLink
             lblLaunchWarn.Text = string.Join("\r\n", warn);
             bool coop = !PlaySingle && CoopSupport.InOrder(order);
             lblCoopGuide.Visible = coop;
-            if (coop) lblCoopGuide.Text = CoopSupport.GuideText(S.ConnMode);
+            if (coop) lblCoopGuide.Text = rbHost.Checked
+                ? "开房    选择 Host Co-op Sandbox，再选沙盒存档。新玩家请先建一个沙盒存档。"
+                : "加入    选择 Join Co-op Sandbox，再选 Steam Lobbies 或 Direct。";
             UpdateGameAddrHint();
         }
 
         void Launch()
         {
-            if (game == null) return;
+            if (game == null || busy) return;
             SaveFields();
             if (GameLauncher.IsRunning(game)) { MessageBox.Show(this, "骑砍2或它的官方启动器已经开着了，先关掉再从助手启动。", AppInfo.Name); return; }
             var order = CurrentOrder();

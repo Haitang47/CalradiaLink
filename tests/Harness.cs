@@ -28,6 +28,8 @@ namespace CalradiaLink
         static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             MainForm.QuietNotifications = true;
             if (args.Length > 1 && args[0] == "--write-icon") { Theme.WriteIco(args[1]); Console.WriteLine("图标：" + args[1]); return 0; }
             startPrint = RealLauncherFingerprint();
@@ -640,7 +642,12 @@ namespace CalradiaLink
                     f.ShowInTaskbar = false;
                     f.Show();
                     Application.DoEvents();
-                    f.TestGameLabel(@"骑砍2 v1.5.7（build 26566465） · D:\SteamLibrary\steamapps\common\Mount & Blade II Bannerlord · 23 个模块");
+                    Check(FindCtl<Button>(f, b => b.AccessibleName == "最大化") != null &&
+                        FindCtl<Button>(f, b => b.AccessibleName == "关闭") != null &&
+                        FindCtl<Button>(f, b => b.Text == "下载完整包") != null &&
+                        FindCtl<Button>(f, b => b.Text == "导入整合包") != null,
+                        "窗口按钮、下载和导入入口可用");
+                    f.TestGameLabel("骑马与砍杀 2   v1.5.7    ·    23 个模块");
                     var tabs = FindTabs(f);
                     if (asHost)
                     {
@@ -1221,9 +1228,11 @@ namespace CalradiaLink
             Check(w.Any(x => x.Contains("SomeMod")), "多开第三方模组会提醒：" + w.FirstOrDefault());
 
             var cHash = new HashCache(Path.Combine(root, "coop-hash.json"));
+            File.WriteAllText(Path.Combine(ch, "Modules", "Coop", "mod-config.json"), "local");
             var cpack = PackBuilder.Build("Coop 联机", "房主小明", 1, cg, cIdx, preset, cHash, null, null);
             var cpm = cpack.FindMod("Coop");
-            Check(cpm != null && cpm.SelfInstall && cpm.Files.Count == 0, "Coop 记成「各自安装」，清单里不带文件");
+            Check(cpm != null && !cpm.SelfInstall && cpm.Files.Count == 2 && cpm.Files.Any(x => x.P.EndsWith("Coop.dll")),
+                "本地 Coop 自动打包，排除个人配置");
 
             var cServer = new SyncServer
             {
@@ -1241,17 +1250,21 @@ namespace CalradiaLink
                 ModPlan CoopPlan(SyncPlan sp) => sp.Mods.First(x => CoopSupport.IsCoop(x.Mod.Id));
 
                 var p1 = Installer.Plan(cc.Manifest(), mg, ModuleScanner.Scan(mg), mHash);
-                Check(p1.NeedCount == 0 && p1.SelfNeeded.Count == 1 && CoopPlan(p1).State == ModState.SelfMissing && !p1.Ready,
-                    "成员没装 Coop：提示自己装，不去房主那里下载");
-                Console.WriteLine("    提示：" + string.Join(" / ", p1.Warnings));
-
+                Check(p1.NeedCount == 1 && p1.SelfNeeded.Count == 0 && !p1.Ready, "缺少 Coop 走普通同步");
+                Installer.Apply(p1, mg, new HttpFetcher(cc), mHash, null, null);
+                Check(Installer.Plan(cc.Manifest(), mg, ModuleScanner.Scan(mg), mHash).Ready, "从房主同步 Coop 后就绪");
+                var legacy = Json.Deserialize<Modpack>(Json.Serialize(cpack));
+                var external = legacy.FindMod("Coop");
+                external.SelfInstall = true;
+                external.Files.Clear();
+                external.Size = 0;
+                Check(!PackBuilder.ForExport(legacy, cIdx, cHash).FindMod("Coop").SelfInstall && external.SelfInstall,
+                    "导出旧版清单自动补齐 Coop，不修改原清单");
+                Check(CoopSupport.IsSelfInstall(new ModuleInfo { Id="Coop", Source="workshop" }) &&
+                    CoopSupport.IsSelfInstall(new ModuleInfo { Id="CoopNightly", Source="local" }), "工坊和 Nightly 各自安装");
                 string err = null;
-                try { cc.Download(cpm, new List<PackFile> { new PackFile { P = "SubModule.xml", S = 1, H = "x" } }, Path.Combine(root, "coop-stage"), null); }
-                catch (Exception ex) { err = ex.Message; }
-                Check(err != null && err.Contains("各自安装"), "房主不转发 Coop：" + err);
-
                 CoopSupport.InstallZip(mg, ModuleScanner.Scan(mg), MakeCoopZip(root, "Coop", "v0.1.8"), null);
-                var p2 = Installer.Plan(cc.Manifest(), mg, ModuleScanner.Scan(mg), mHash);
+                var p2 = Installer.Plan(legacy, mg, ModuleScanner.Scan(mg), mHash);
                 Check(CoopPlan(p2).State == ModState.SelfOutdated && CoopPlan(p2).Note.Contains("v0.1.8"), "装了旧版会提示版本不同：" + CoopPlan(p2).Note);
 
                 CoopSupport.InstallZip(mg, ModuleScanner.Scan(mg), MakeCoopZip(root, "Coop", "v0.1.9"), null);
@@ -1269,12 +1282,35 @@ namespace CalradiaLink
                 err = null;
                 try { cc.Submit(ModuleScanner.Scan(mg).Find("Coop"), "新加坡阿杰", null); }
                 catch (Exception ex) { err = ex.Message; }
-                Check(err != null && err.Contains("各自安装"), "成员不能把 Coop 提交给房主：" + err);
+                Check(err != null && err.Contains("房主管理"), "成员不能把 Coop 提交给房主：" + err);
 
                 string cal = Path.Combine(root, "coop.calpack");
                 Installer.Export(cpack, cIdx, cal, cHash, null, null);
                 using (var z = System.IO.Compression.ZipFile.OpenRead(cal))
-                    Check(!z.Entries.Any(e => e.FullName.StartsWith("mods/Coop/")), "导出的整合包文件里没有 Coop 的文件");
+                    Check(z.GetEntry("mods/Coop/SubModule.xml") != null && z.GetEntry("mods/Coop/bin/Win64_Shipping_Client/Coop.dll") != null &&
+                          z.GetEntry("mods/Coop/mod-config.json") == null, "导出的整合包包含 Coop 客户端");
+                var offline = new GameInfo { Dir = Path.Combine(root, "offline-coop"), Version = mg.Version };
+                Directory.CreateDirectory(offline.ModulesDir);
+                var first = Installer.Plan(ZipFetcher.ReadManifest(cal), offline, ModuleScanner.Scan(offline), mHash);
+                using (var source = new ZipFetcher(cal)) Installer.Apply(first, offline, source, mHash, null, null);
+                Check(Installer.Plan(cpack, offline, ModuleScanner.Scan(offline), mHash).Ready, "离线导入后再次导入无差异");
+                Updater.ClearPackDownload(cal);
+                Check(File.Exists(cal), "不会清除手动选择的整合包");
+                string temp = Path.Combine(Path.GetTempPath(), "CalradiaLink-" + Guid.NewGuid().ToString("N") + ".calpack");
+                File.Copy(cal, temp);
+                File.WriteAllText(temp + ".part", "incomplete");
+                Updater.ClearPackDownload(temp);
+                Check(!File.Exists(temp) && !File.Exists(temp + ".part"), "不保留自动下载的临时包或残留的部分下载");
+                string legacyFile = Path.Combine(root, "legacy-export.calpack");
+                Installer.Export(legacy, cIdx, legacyFile, cHash, null, null);
+                var migrated = ZipFetcher.ReadManifest(legacyFile).FindMod("Coop");
+                Check(!migrated.SelfInstall && migrated.Hash == cpm.Hash && migrated.Files.Count == 2 && external.SelfInstall,
+                    "导出旧清单自动纳入本地 Coop，原始清单未改变");
+                var mismatched = Json.Deserialize<Modpack>(Json.Serialize(legacy));
+                mismatched.FindMod("Coop").Version = "v0.1.8";
+                bool rejected = false;
+                try { PackBuilder.ForExport(mismatched, cIdx, cHash); } catch (InvalidOperationException) { rejected = true; }
+                Check(rejected, "旧清单版本不同会提示房主重新发布");
 
                 Check(CoopSupport.CompareVersion("v0.1.10", "v0.1.9") > 0 && CoopSupport.SameVersion("v0.1.9", "0.1.9"), "版本号比较正确（v0.1.10 > v0.1.9）");
             }

@@ -23,7 +23,7 @@ namespace CalradiaLink
         public string Source { get; set; }
         public string WorkshopId { get; set; }
         public string AddedBy { get; set; }
-        /// <summary>各自安装、房主不转发：创意工坊模组（各自订阅），以及许可证不允许转发的模组（如 Bannerlord Coop）。只比对版本。</summary>
+        /// <summary>创意工坊、CoopNightly 和旧版的外部依赖只比对版本。</summary>
         public bool SelfInstall { get; set; }
         public long Size { get; set; }
         public string Hash { get; set; }
@@ -57,7 +57,9 @@ namespace CalradiaLink
         public string Summary()
         {
             int self = Mods.Count(m => m.SelfInstall);
+            var coop = FindMod(CoopSupport.ModuleId);
             return $"「{Name}」第 {Revision} 版 · {Mods.Count} 个模组" + (self > 0 ? $"（{self} 个各自安装）" : "")
+                   + (coop != null && !coop.SelfInstall ? $" · 含 Coop {coop.Version}" : "")
                    + (ModsSize() > 0 ? $" · {Fmt.Size(ModsSize())}" : "") + $" · 游戏 {GameVersion} · {PublishedBy} 发布于 {PublishedAt}";
         }
     }
@@ -106,9 +108,14 @@ namespace CalradiaLink
             foreach (var f in Directory.EnumerateFiles(m.Dir, "*", SearchOption.AllDirectories))
             {
                 string rel = PathUtil.Rel(m.Dir, f);
+                if (CoopSupport.IsCoop(m.Id) && !CoopSupport.ClientFile(rel)) continue;
                 if (SkipNames.Contains(Path.GetFileName(rel).ToLowerInvariant())) continue;
                 files.Add(new PackFile { P = rel, S = new FileInfo(f).Length, H = cache.Get(f) });
             }
+            if (CoopSupport.IsCoop(m.Id) &&
+                (!files.Any(x => ModuleIndex.Eq(x.P, "SubModule.xml")) ||
+                 !files.Any(x => ModuleIndex.Eq(x.P, "bin/Win64_Shipping_Client/Coop.dll"))))
+                throw new InvalidDataException("本地 Coop 缺少 SubModule.xml 或 Coop.dll。请先安装完整的客户端。");
             files.Sort((a, b) => string.CompareOrdinal(a.P, b.P));
             return new PackMod
             {
@@ -123,6 +130,21 @@ namespace CalradiaLink
                 Size = files.Sum(x => x.S),
                 Hash = ModHash(files),
             };
+        }
+
+        // 旧清单只记录 Coop 版本。导出时升级副本，不更改正在提供给房间的清单和版本号。
+        public static Modpack ForExport(Modpack published, ModuleIndex idx, HashCache cache)
+        {
+            var old = published.FindMod(CoopSupport.ModuleId);
+            if (old == null || !old.SelfInstall || old.Source == "workshop") return published;
+            var local = idx.Find(CoopSupport.ModuleId);
+            if (local == null || local.IsWorkshop || !CoopSupport.SameVersion(local.Version, old.Version))
+                throw new InvalidOperationException($"本机没有对应的本地 Coop {old.Version}。请先安装该版本，或按现有版本重新发布。");
+            var copy = Json.Deserialize<Modpack>(Json.Serialize(published));
+            var full = BuildMod(local, cache);
+            full.AddedBy = old.AddedBy;
+            copy.Mods[copy.Mods.IndexOf(copy.FindMod(old.Id))] = full;
+            return copy;
         }
 
         public static string ModHash(IEnumerable<PackFile> files) =>

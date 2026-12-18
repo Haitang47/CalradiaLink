@@ -11,8 +11,7 @@ namespace CalradiaLink
 {
     /// <summary>
     /// 接入 Bannerlord Coop 联机模组（https://github.com/Bannerlord-Coop-Team/BannerlordCoop）。
-    /// 它的许可证不允许转发，所以每个人自己从创意工坊订阅或从官方发布页下载；
-    /// 助手只负责检测版本、提示安装、摆好「只开 Coop」的加载顺序。
+    /// 本地正式版可在取得分发许可后随包同步。创意工坊和夜间版仍由各人安装。
     /// </summary>
     public static class CoopSupport
     {
@@ -23,7 +22,6 @@ namespace CalradiaLink
         public static readonly string[] RequiredOfficial = { "Native", "SandBoxCore", "Sandbox", "CustomBattle", "StoryMode" };
         static readonly string[] OptionalOfficial = { "BirthAndDeath", "NavalDLC" };
         static readonly string[] ForbiddenOfficial = { "FastMode" };
-        static readonly string[] NoRedistributeIds = { "Coop", "CoopNightly" };
 
         public static string WorkshopSteamUrl => "steam://url/CommunityFilePage/" + WorkshopId;
         public static string WorkshopWebUrl => "https://steamcommunity.com/sharedfiles/filedetails/?id=" + WorkshopId;
@@ -31,9 +29,31 @@ namespace CalradiaLink
         public static bool IsCoop(string id) => ModuleIndex.Eq(id, ModuleId);
         public static bool InOrder(IEnumerable<string> order) => order != null && order.Any(IsCoop);
 
-        /// <summary>不经房主转发、各自安装的模组：创意工坊模组（各自订阅），以及许可证不允许转发的（Coop）。</summary>
-        public static bool IsSelfInstall(ModuleInfo m) => m.IsWorkshop || IsSelfInstallId(m.Id);
-        public static bool IsSelfInstallId(string id) => NoRedistributeIds.Any(x => ModuleIndex.Eq(x, id));
+        public static bool IsSelfInstall(ModuleInfo m) => m.IsWorkshop || ModuleIndex.Eq(m.Id, "CoopNightly");
+        public static bool IsHostManaged(string id) => IsCoop(id) || ModuleIndex.Eq(id, "CoopNightly");
+
+        // 仅打包客户端发布结构。存档、日志、本机设置和备份都不应出现在房主的清单里。
+        public static bool ClientFile(string path)
+        {
+            switch (path.ToLowerInvariant())
+            {
+                case "submodule.xml":
+                case "mod-config.default.json":
+                case "managed-config-catalog.json":
+                case "server instructions.md": return true;
+            }
+            var parts = path.Split('/');
+            if (parts.Length < 2) return false;
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            switch (parts[0].ToLowerInvariant())
+            {
+                case "bin": return ext == ".dll" || ext == ".exe";
+                case "gui":
+                case "moduledata": return ext == ".xml";
+                case "thirdpartynotices": return ext == ".txt" || ext == ".md";
+                default: return false;
+            }
+        }
 
         public static List<ModuleInfo> Copies(ModuleIndex idx) => idx.FindAll(ModuleId);
 
@@ -220,7 +240,7 @@ namespace CalradiaLink
             string dest = Copies(idx).FirstOrDefault(x => !x.IsWorkshop)?.Dir ?? Path.Combine(g.ModulesDir, ModuleId);
             if (Directory.Exists(dest))
             {
-                string backup = Path.Combine(g.BackupRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss"), Path.GetFileName(dest) + "_原文件夹");
+                string backup = Path.Combine(g.BackupRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff"), Path.GetFileName(dest) + "_原文件夹");
                 Directory.CreateDirectory(Path.GetDirectoryName(backup));
                 Directory.Move(dest, backup);
                 Log.Info("原来的 Coop 已备份到 " + backup);

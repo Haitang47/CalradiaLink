@@ -13,32 +13,33 @@ namespace CalradiaLink
     /// <summary>白色主题：颜色、字体和几个自己画的控件（圆角按钮、卡片、导航栏、提示条）。</summary>
     public static class Theme
     {
-        public static readonly Color Page = Color.FromArgb(246, 247, 249);
+        public static readonly Color Rail = Color.FromArgb(249, 249, 249);
+        public static readonly Color Page = Color.FromArgb(255, 255, 255);
         public static readonly Color Surface = Color.White;
-        public static readonly Color Border = Color.FromArgb(226, 229, 234);
-        public static readonly Color BorderStrong = Color.FromArgb(203, 208, 216);
-        public static readonly Color Text = Color.FromArgb(28, 32, 38);
-        public static readonly Color TextMuted = Color.FromArgb(104, 112, 124);
-        public static readonly Color Accent = Color.FromArgb(37, 99, 235);
-        public static readonly Color AccentHover = Color.FromArgb(29, 78, 216);
-        public static readonly Color AccentPressed = Color.FromArgb(30, 64, 175);
-        public static readonly Color AccentSoft = Color.FromArgb(239, 245, 255);
-        public static readonly Color Hover = Color.FromArgb(243, 245, 248);
-        public static readonly Color Pressed = Color.FromArgb(232, 236, 241);
-        public static readonly Color Success = Color.FromArgb(22, 128, 61);
-        public static readonly Color Warning = Color.FromArgb(180, 83, 9);
-        public static readonly Color Danger = Color.FromArgb(200, 38, 38);
-        public static readonly Color Disabled = Color.FromArgb(160, 166, 176);
+        public static readonly Color Border = Color.FromArgb(230, 230, 230);
+        public static readonly Color BorderStrong = Color.FromArgb(208, 208, 208);
+        public static readonly Color Text = Color.FromArgb(27, 27, 27);
+        public static readonly Color TextMuted = Color.FromArgb(103, 103, 103);
+        public static readonly Color Accent = Color.FromArgb(30, 30, 30);
+        public static readonly Color AccentHover = Color.FromArgb(55, 55, 55);
+        public static readonly Color AccentPressed = Color.FromArgb(3, 3, 3);
+        public static readonly Color AccentSoft = Color.FromArgb(242, 245, 244);
+        public static readonly Color Hover = Color.FromArgb(245, 245, 245);
+        public static readonly Color Pressed = Color.FromArgb(230, 230, 230);
+        public static readonly Color Success = Color.FromArgb(11, 126, 94);
+        public static readonly Color Warning = Color.FromArgb(169, 98, 23);
+        public static readonly Color Danger = Color.FromArgb(185, 57, 44);
+        public static readonly Color Disabled = Color.FromArgb(151, 151, 151);
 
         public const string FontName = "Microsoft YaHei UI";
-        public static readonly Font Body = new Font(FontName, 9F);
-        public static readonly Font Bold = new Font(FontName, 9F, FontStyle.Bold);
+        public static readonly Font Body = new Font(FontName, 9.75F);
+        public static readonly Font Bold = new Font(FontName, 9.75F, FontStyle.Bold);
         public static readonly Font Small = new Font(FontName, 8.25F);
-        public static readonly Font CardTitle = new Font(FontName, 10F, FontStyle.Bold);
+        public static readonly Font CardTitle = new Font(FontName, 10.5F, FontStyle.Bold);
         public static readonly Font Big = new Font(FontName, 11F, FontStyle.Bold);
-        public static readonly Font Title = new Font(FontName, 14F, FontStyle.Bold);
+        public static readonly Font Title = new Font(FontName, 16F, FontStyle.Bold);
         public static readonly Font Nav = new Font(FontName, 10F);
-        public static readonly Font NavActive = new Font(FontName, 10F, FontStyle.Bold);
+        public static readonly Font NavActive = new Font(FontName, 10.5F, FontStyle.Bold);
         public static readonly Font Mono = new Font("Consolas", 9F);
 
         public static GraphicsPath RoundRect(RectangleF r, float radius)
@@ -60,7 +61,7 @@ namespace CalradiaLink
         public static void Muted(Label l) => l.ForeColor = TextMuted;
 
         // ---------------- 列表 ----------------
-        public static void StyleList(ListView lv, int rowHeight = 26)
+        public static void StyleList(ListView lv, int rowHeight = 32)
         {
             lv.BorderStyle = BorderStyle.None;
             lv.BackColor = Surface;
@@ -71,7 +72,7 @@ namespace CalradiaLink
             lv.SmallImageList = new ImageList { ImageSize = new Size(1, rowHeight) };
             lv.DrawColumnHeader += (s, e) =>
             {
-                using (var bg = new SolidBrush(Page)) e.Graphics.FillRectangle(bg, e.Bounds);
+                using (var bg = new SolidBrush(Rail)) e.Graphics.FillRectangle(bg, e.Bounds);
                 using (var pen = new Pen(Border)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
                 var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
                 TextRenderer.DrawText(e.Graphics, e.Header.Text, Bold, r, TextMuted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
@@ -132,7 +133,7 @@ namespace CalradiaLink
                     path.AddBezier(r, t + s * 0.08f, r, s * 0.55f, s * 0.75f, s * 0.8f, mid, b);
                     path.AddBezier(mid, b, s * 0.25f, s * 0.8f, l, s * 0.55f, l, t + s * 0.08f);
                     path.CloseFigure();
-                    using (var br = new LinearGradientBrush(new RectangleF(0, 0, s, s), Color.FromArgb(59, 130, 246), Color.FromArgb(29, 78, 216), 90f))
+                    using (var br = new SolidBrush(Accent))
                         g.FillPath(br, path);
                 }
                 // 两把交叉的剑
@@ -212,6 +213,15 @@ namespace CalradiaLink
     {
         ButtonKind kind;
         bool hover, down;
+        public string Glyph;
+        public Func<bool> Active;
+        public Func<string> Badge;
+        public override Size GetPreferredSize(Size proposed)
+        {
+            var size = base.GetPreferredSize(proposed);
+            if (Glyph != null) size.Width += 25;
+            return size;
+        }
 
         public UiButton(ButtonKind kind = ButtonKind.Secondary)
         {
@@ -241,11 +251,33 @@ namespace CalradiaLink
             var g = e.Graphics;
             g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (Glyph != null)
+            {
+                bool current = Active?.Invoke() == true;
+                Color ink = Enabled ? Theme.Text : Theme.Disabled;
+                if (current || hover || down || Focused && ShowFocusCues)
+                    using (var path = Theme.RoundRect(new RectangleF(1, 1, Width - 2, Height - 2), Height * .26f))
+                    using (var br = new SolidBrush(current || down ? Color.FromArgb(232,232,232) : Color.FromArgb(239,239,239)))
+                        g.FillPath(br, path);
+                float d = g.DpiX / 96f;
+                using (var icon = new Font("Segoe MDL2 Assets", 12f))
+                    TextRenderer.DrawText(g, Glyph, icon, new Rectangle(0,0,(int)(44*d),Height), ink,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                var extra = Badge?.Invoke();
+                int start = (int)(43*d);
+                TextRenderer.DrawText(g, Text, current ? Theme.NavActive : Font,
+                    new Rectangle(start,0,Width-start-(int)((extra == null ? 2 : 54)*d),Height),ink,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                if (!string.IsNullOrEmpty(extra))
+                    TextRenderer.DrawText(g, extra, Theme.Small, new Rectangle(0,0,Width-(int)(11*d),Height),Theme.Success,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                return;
+            }
             Color fill, border, fore;
             switch (kind)
             {
                 case ButtonKind.Primary:
-                    fill = !Enabled ? Color.FromArgb(166, 190, 240) : down ? Theme.AccentPressed : hover ? Theme.AccentHover : Theme.Accent;
+                    fill = !Enabled ? Theme.Disabled : down ? Theme.AccentPressed : hover ? Theme.AccentHover : Theme.Accent;
                     border = fill; fore = Color.White; break;
                 case ButtonKind.Danger:
                     fill = !Enabled ? Theme.Surface : down ? Color.FromArgb(254, 226, 226) : hover ? Color.FromArgb(254, 242, 242) : Theme.Surface;
@@ -254,12 +286,12 @@ namespace CalradiaLink
                     fill = !Enabled ? Theme.BackOf(this) : down ? Theme.Pressed : hover ? Theme.Hover : Theme.BackOf(this);
                     border = fill; fore = Enabled ? Theme.Accent : Theme.Disabled; break;
                 default:
-                    fill = !Enabled ? Color.FromArgb(249, 250, 251) : down ? Theme.Pressed : hover ? Theme.Hover : Theme.Surface;
+                    fill = !Enabled ? Theme.Rail : down ? Theme.Pressed : hover ? Theme.Hover : Theme.Surface;
                     border = Enabled && (hover || Focused && ShowFocusCues) ? Theme.BorderStrong : Theme.Border;
                     fore = Enabled ? Theme.Text : Theme.Disabled; break;
             }
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.RoundRect(r, 6))
+            using (var path = Theme.RoundRect(r, Height / 2f))
             {
                 using (var br = new SolidBrush(fill)) g.FillPath(br, path);
                 using (var pen = new Pen(border)) g.DrawPath(pen, path);
@@ -269,7 +301,7 @@ namespace CalradiaLink
         }
     }
 
-    /// <summary>分段切换按钮（一组里只能选一个），选中时蓝底白字。</summary>
+    /// <summary>分段切换按钮（一组里只能选一个），选中时深色底白字。</summary>
     public class UiToggle : RadioButton
     {
         bool hover;
@@ -302,7 +334,7 @@ namespace CalradiaLink
             Color fill, border, fore;
             if (Checked)
             {
-                fill = Enabled ? Theme.Accent : Color.FromArgb(166, 190, 240); border = fill; fore = Color.White;
+                fill = Theme.Accent; border = fill; fore = Color.White;
             }
             else
             {
@@ -311,7 +343,7 @@ namespace CalradiaLink
                 fore = Enabled ? Theme.Text : Theme.Disabled;
             }
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.RoundRect(r, 6))
+            using (var path = Theme.RoundRect(r, Height / 2f))
             {
                 using (var br = new SolidBrush(fill)) g.FillPath(br, path);
                 using (var pen = new Pen(border)) g.DrawPath(pen, path);
@@ -326,7 +358,7 @@ namespace CalradiaLink
     {
         public string Title { get; }
         public Label TitleRight { get; } = new Label { AutoSize = true };
-        const int Radius = 10;
+        const int Radius = 16;
 
         public Card(string title, Control content)
         {
@@ -334,8 +366,8 @@ namespace CalradiaLink
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
             BackColor = Theme.Surface;
             Margin = new Padding(0, 0, 0, 12);
-            int top = string.IsNullOrEmpty(title) ? 12 : 40;
-            Padding = new Padding(14, top, 14, 12);
+            int top = string.IsNullOrEmpty(title) ? 15 : 45;
+            Padding = new Padding(18, top, 18, 15);
             if (content != null)
             {
                 content.Dock = DockStyle.Fill;
@@ -366,7 +398,7 @@ namespace CalradiaLink
                 using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, path);
             }
             if (!string.IsNullOrEmpty(Title))
-                TextRenderer.DrawText(g, Title, Theme.CardTitle, new Point(14, 12), Theme.Text, TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, Title, Theme.CardTitle, new Point(Padding.Left - 2, Padding.Bottom - 2), Theme.Text, TextFormatFlags.NoPrefix);
         }
     }
 
@@ -380,78 +412,95 @@ namespace CalradiaLink
         }
     }
 
-    /// <summary>顶部导航：文字 + 选中下划线。</summary>
-    public class NavBar : Control
+    /// <summary>侧边栏。每个入口都是可聚焦的原生按钮，选中项跟随当前页和快捷键。</summary>
+    public class NavBar : Panel
     {
-        readonly TabControl tabs;
-        readonly List<Rectangle> hit = new List<Rectangle>();
-        int hover = -1;
-        public Func<int, string> Badge;   // 页名后面的小红点文字（比如「有更新」）
+        public Func<int, string> Badge;
+        public static readonly string[] Titles = { "联机房间", "整合包", "启动游戏", "运行日志" };
 
-        public NavBar(TabControl tabs)
+        public NavBar(TabControl pages, Button download, Button folder, Button update)
         {
-            this.tabs = tabs;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-            BackColor = Theme.Surface;
-            Height = 44;
-            Dock = DockStyle.Top;
-            Cursor = Cursors.Hand;
-            tabs.SelectedIndexChanged += (s, e) => Invalidate();
-            tabs.ControlAdded += (s, e) => Invalidate();
+            Dock = DockStyle.Left;
+            Width = 196;
+            BackColor = Theme.Rail;
+            Padding = new Padding(12, 0, 12, 14);
+            DoubleBuffered = true;
+            var logo = new PictureBox { Image = Theme.DrawLogo(36), Location = new Point(17,23), Size = new Size(36,36), SizeMode = PictureBoxSizeMode.Zoom };
+            var title = new Label { AutoSize = true, Location = new Point(57,21), Text = "卡拉迪亚", Font = Theme.Big };
+            var version = new Label { AutoSize = true, Location = new Point(58,43), Text = "联机助手  v" + AppInfo.Version, Font = Theme.Small, ForeColor = Theme.TextMuted };
+            Controls.AddRange(new Control[] { logo, title, version });
+            string[] icons = { "\uE716", "\uE7B8", "\uE768", "\uE9F9" };
+            void Row(Button b, string icon, int y)
+            {
+                var item = (UiButton)b;
+                item.AutoSize = false;
+                item.Glyph = icon;
+                item.Font = Theme.Nav;
+                item.SetBounds(12, y, Width-24, 41);
+                item.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+                Controls.Add(item);
+            }
+            for (int index = 0; index < pages.TabCount; index++)
+            {
+                int i = index;
+                var item = new UiButton(ButtonKind.Ghost) { Text = Titles[i], Active = () => pages.SelectedIndex == i, Badge = () => Badge?.Invoke(i) };
+                item.Click += (sender,e) => pages.SelectedIndex = i;
+                Row(item, icons[i], 94 + i * 46);
+                pages.SelectedIndexChanged += (sender,e) => item.Invalidate();
+            }
+            var label = new Label { ForeColor = Theme.TextMuted, Text = "工具", AutoSize = true, Location = new Point(24,308), Font = Theme.Small };
+            Controls.Add(label);
+            Row(download, "\uE896", 336);
+            Row(folder, "\uE8B7", 382);
+            Row(update, "\uE72C", 428);
+            Invalidated += (o,e) => { foreach (Control child in Controls) if (child is UiButton) child.Invalidate(); };
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
-            g.Clear(Theme.Surface);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            hit.Clear();
-            int x = 16;
-            for (int i = 0; i < tabs.TabCount; i++)
+            base.OnPaint(e);
+            using (var p = new Pen(Theme.Border))
             {
-                bool sel = i == tabs.SelectedIndex;
-                var font = sel ? Theme.NavActive : Theme.Nav;
-                string text = tabs.TabPages[i].Text;
-                var sz = TextRenderer.MeasureText(g, text, font, Size.Empty, TextFormatFlags.NoPadding);
-                string badge = Badge?.Invoke(i);
-                int bw = string.IsNullOrEmpty(badge) ? 0 : TextRenderer.MeasureText(g, badge, Theme.Small, Size.Empty, TextFormatFlags.NoPadding).Width + 12;
-                var r = new Rectangle(x, 0, sz.Width + 24 + (bw > 0 ? bw + 4 : 0), Height);
-                hit.Add(r);
-                if (i == hover && !sel)
-                    using (var path = Theme.RoundRect(new RectangleF(r.X + 2, 6, r.Width - 4, Height - 14), 6))
-                    using (var br = new SolidBrush(Theme.Hover)) g.FillPath(br, path);
-                TextRenderer.DrawText(g, text, font, new Rectangle(r.X + 12, 0, sz.Width + 4, Height - 3), sel ? Theme.Accent : Theme.TextMuted,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                if (bw > 0)
-                {
-                    var br2 = new RectangleF(r.X + 12 + sz.Width + 6, Height / 2f - 10, bw, 18);
-                    using (var path = Theme.RoundRect(br2, 9))
-                    using (var b = new SolidBrush(Theme.Danger)) g.FillPath(b, path);
-                    TextRenderer.DrawText(g, badge, Theme.Small, Rectangle.Round(br2), Color.White,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                }
-                if (sel)
-                    using (var path = Theme.RoundRect(new RectangleF(r.X + 10, Height - 4, r.Width - 20, 4), 2))
-                    using (var br = new SolidBrush(Theme.Accent)) g.FillPath(br, path);
-                x = r.Right + 4;
+                e.Graphics.DrawLine(p, Width-1,0,Width-1,Height);
+                int y = (int)(288 * e.Graphics.DpiY / 96f);
+                e.Graphics.DrawLine(p,Padding.Left+8,y,Width-Padding.Right-8,y);
             }
-            using (var pen = new Pen(Theme.Border)) g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
         }
+    }
 
-        protected override void OnMouseMove(MouseEventArgs e)
+    /// <summary>保留原生下拉框的键盘、输入和列表行为，把焦点边框与文本框统一。</summary>
+    public sealed class ComboFrame : Panel
+    {
+        readonly ComboBox box;
+        public ComboFrame(ComboBox input)
         {
-            int h = hit.FindIndex(r => r.Contains(e.Location));
-            if (h != hover) { hover = h; Invalidate(); }
-            base.OnMouseMove(e);
+            box = input;
+            Margin = box.Margin;
+            Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            Height = 36;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            BackColor = Theme.Surface;
+            box.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            box.FlatStyle = FlatStyle.Flat;
+            box.BackColor = Theme.Surface;
+            Controls.Add(box);
+            box.GotFocus += (s,e) => Invalidate();
+            box.LostFocus += (s,e) => Invalidate();
+            Click += (s,e) => { if (box.Enabled) { box.Focus(); box.DroppedDown = true; } };
         }
-
-        protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); base.OnMouseLeave(e); }
-
-        protected override void OnMouseClick(MouseEventArgs e)
+        protected override void OnLayout(LayoutEventArgs e)
         {
-            int h = hit.FindIndex(r => r.Contains(e.Location));
-            if (h >= 0) tabs.SelectedIndex = h;
-            base.OnMouseClick(e);
+            base.OnLayout(e);
+            if (box != null) box.SetBounds(8, (Height - box.PreferredHeight)/2, Math.Max(1, Width-16), box.PreferredHeight);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = Theme.RoundRect(new RectangleF(.5f,.5f,Width-1.5f,Height-1.5f),10))
+            using (var pen = new Pen(box.Focused ? Theme.Accent : Theme.BorderStrong, box.Focused ? 1.6f : 1f))
+                g.DrawPath(pen, path);
         }
     }
 
@@ -472,16 +521,16 @@ namespace CalradiaLink
             box.Dock = DockStyle.Fill;
             box.BackColor = Theme.Surface;
             Padding = new Padding(9, 7, 9, 5);
-            Height = 32;
+            Height = 36;
             Controls.Add(box);
             box.GotFocus += (s, e) => { focused = true; Invalidate(); };
             box.LostFocus += (s, e) => { focused = false; Invalidate(); };
-            box.EnabledChanged += (s, e) => { box.BackColor = BackColor = box.Enabled ? Theme.Surface : Color.FromArgb(249, 250, 251); Invalidate(); };
+            box.EnabledChanged += (s, e) => { box.BackColor = BackColor = box.Enabled ? Theme.Surface : Theme.Rail; Invalidate(); };
             Cursor = Cursors.IBeam;
             Click += (s, e) => box.Focus();
         }
 
-        public override Size GetPreferredSize(Size proposed) => new Size(Width, 32);
+        public override Size GetPreferredSize(Size proposed) => new Size(Width, Height);
 
         protected override void OnLayout(LayoutEventArgs e)
         {
@@ -496,7 +545,7 @@ namespace CalradiaLink
             g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.RoundRect(r, 6))
+            using (var path = Theme.RoundRect(r, 10))
             {
                 using (var br = new SolidBrush(BackColor)) g.FillPath(br, path);
                 using (var pen = new Pen(focused ? Theme.Accent : Theme.BorderStrong, focused ? 1.6f : 1f)) g.DrawPath(pen, path);
@@ -543,7 +592,7 @@ namespace CalradiaLink
                 b.Click += (s, e) => act();
                 actions.Controls.Add(b);
             }
-            Color fore = kind == BannerKind.Success ? Color.FromArgb(20, 83, 45) : kind == BannerKind.Warning ? Color.FromArgb(120, 53, 15) : Color.FromArgb(30, 58, 138);
+            Color fore = kind == BannerKind.Success ? Color.FromArgb(20, 83, 45) : kind == BannerKind.Warning ? Color.FromArgb(120, 53, 15) : Theme.Text;
             text.ForeColor = fore;
             close.ForeColor = fore;
             using (var g = CreateGraphics())
@@ -563,8 +612,8 @@ namespace CalradiaLink
             var g = e.Graphics;
             g.Clear(Theme.Page);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color fill = kind == BannerKind.Success ? Color.FromArgb(240, 253, 244) : kind == BannerKind.Warning ? Color.FromArgb(255, 251, 235) : Theme.AccentSoft;
-            Color border = kind == BannerKind.Success ? Color.FromArgb(187, 247, 208) : kind == BannerKind.Warning ? Color.FromArgb(253, 230, 138) : Color.FromArgb(191, 219, 254);
+            Color fill = kind == BannerKind.Success ? Color.FromArgb(242, 250, 246) : kind == BannerKind.Warning ? Color.FromArgb(255, 251, 235) : Theme.AccentSoft;
+            Color border = kind == BannerKind.Success ? Color.FromArgb(217, 236, 225) : kind == BannerKind.Warning ? Color.FromArgb(253, 230, 138) : Theme.Border;
             Color dot = kind == BannerKind.Success ? Theme.Success : kind == BannerKind.Warning ? Color.FromArgb(217, 119, 6) : Theme.Accent;
             var r = new RectangleF(12.5f, 6.5f, Width - 25f, Height - 9f);
             using (var path = Theme.RoundRect(r, 8))

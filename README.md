@@ -2,6 +2,18 @@
 
 骑马与砍杀 2（Mount & Blade II: Bannerlord）朋友联机小工具。和 [Bannerlord Coop](https://github.com/Bannerlord-Coop-Team/BannerlordCoop) 配合，几个朋友在同一个沙盒世界里各玩各的角色。
 
+## 下载与安装
+
+| 文件 | 用途 |
+| --- | --- |
+| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.0/CalradiaLink-v0.8.0.zip) | Windows 版，含 EasyTier 组件 |
+| [第 5 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.0/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack) | 游戏 v1.5.7，含 Coop v0.1.9、中文补丁和其他模组，共 11 个，约 884 MiB |
+
+1. 解压助手 ZIP，运行程序。点左侧「下载完整包」，核对提示后确认导入。已有文件时，点右上角「导入整合包」选择原始 .calpack 文件即可。
+2. 安装完成后点「启动骑砍2」。进游戏后，房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。房间和网络设置见下方指南。
+
+导入前先退出游戏及其官方启动器。游戏本体需要另行安装。直接从助手下载时，无需另外保存大文件。助手会核对 GitHub 附件的 SHA256，导入后清理临时包。自行下载的文件会保留。
+
 ![成员看到的界面：房主开好了服务器、加了新模组](docs/screenshot-member.png)
 
 ## 它能做什么
@@ -32,30 +44,27 @@
 
 压缩包里的 `使用说明.txt` 是离线版的完整说明。
 
-## 下载
-
-到 **[Releases](https://github.com/Haitang47/CalradiaLink/releases)** 下载 `CalradiaLink-v*.zip`，解压到任意文件夹，运行 `CalradiaLink.exe`。
-Windows 弹出「Windows 已保护你的电脑」时，点「更多信息」→「仍要运行」（助手没有数字签名）。
-
-国内打不开 GitHub 的话，让已经下好的朋友用微信 / QQ 直接发这个压缩包（约 13 MB）。
+[查看所有版本和校验值](https://github.com/Haitang47/CalradiaLink/releases)
 
 ## 三分钟上手
 
 **房主**
-1. 「联机」页：身份选「我开房」，定一个房间名和房间密码发给朋友，点「连接」。
-2. 「启动游戏」页：点「Coop 联机」（没装 Coop 会一键安装），再到「整合包」页点「发布整合包」。
+1. 「联机房间」页：身份选「创建房间」，定一个房间名和房间密码发给朋友，点「连接」。
+2. 在「整合包」页保留所需模组并勾选本地 Coop，点「发布整合包」。只想玩原版 Coop 时才用「Coop 联机模式」，它会取消其他模组的勾选。
 3. 启动游戏 → 主菜单选 **「沙盒」**（别选「战役」）建角色 → 进大地图存档 → 回主菜单「Host Co-op Sandbox」→ Host。
 
 **成员**
-1. 「联机」页：身份选「我加入」，房间名、密码、联机方式和房主一样，点「连接」。
-2. 顶上提示要同步就点「一键同步」；点「获取 / 更新 Coop…」装 Coop。
-3. 「Coop 房间」变绿后启动游戏 →「Join Co-op Sandbox」→「Direct」填 `10.126.126.1`（或在「Steam Lobbies」找房主）→ 粘贴密码。
+1. 「联机房间」页：身份选「加入房间」，房间名、密码、联机方式和房主一样，点「连接」。
+2. 提示更新时点「一键同步」。本地正式版 Coop 可随房主清单安装。创意工坊、夜间版和旧版外部依赖仍需各自安装。
+3. 「Coop 服务器」变绿后启动游戏 →「Join Co-op Sandbox」→「Direct」填 `10.126.126.1`（或在「Steam Lobbies」找房主）→ 粘贴密码。
 
 ![房主的整合包页：发现新装的模组](docs/screenshot-host.png)
 
 ## 说明
 
-- 助手**不包含** Bannerlord Coop 的任何文件。Coop 由 Bannerlord Coop 团队开发，它的许可证不允许别人转发或修改，助手只从它的官方渠道下载，也只读取 Coop 服务器进程的启动参数来显示房间状态。
+- 助手 ZIP 与整合包分别发布。房主选中本地 Coop 后，发布与导出会包含该客户端。旧版清单导出时自动补齐本地同版本文件。若版本不同，请先重新发布。
+- [Bannerlord Coop](https://github.com/Bannerlord-Coop-Team/BannerlordCoop) 版权归原项目贡献者。[项目许可](https://github.com/Bannerlord-Coop-Team/BannerlordCoop/blob/development/LICENSE) 要求分发前取得书面许可。请仅在获得授权的范围内分享各模组，下载本包不代表取得再分发权。
+- 本整合包包含第三方模组。版本匹配无法保证所有组合都能稳定联机，开始新一轮游戏前请备份存档。
 - 发布包里带了 [EasyTier](https://github.com/EasyTier/EasyTier)（LGPL-3.0），许可证见 `easytier/LICENSE-EasyTier.txt`。
 - 和 TaleWorlds、Bannerlord Coop 团队都没有关系。
 

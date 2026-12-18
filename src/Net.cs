@@ -310,7 +310,7 @@ namespace CalradiaLink
         static void ValidateSubmit(string id, string nick, long length)
         {
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(nick)) throw new HttpError(400, "缺少模组 Id 或昵称");
-            if (CoopSupport.IsSelfInstallId(id)) throw new HttpError(400, $"{id} 要各自安装，不用提交给房主");
+            if (CoopSupport.IsHostManaged(id)) throw new HttpError(400, $"{id} 版本由房主管理，不能由成员提交");
             if (length > MaxSubmitBytes) throw new HttpError(413, $"模组太大了（上限 {Fmt.Size(MaxSubmitBytes)}）");
         }
 

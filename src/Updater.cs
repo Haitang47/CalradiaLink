@@ -19,6 +19,8 @@ namespace CalradiaLink
         public long Bytes { get; set; }
         public string Notes { get; set; }
         public string PageUrl { get; set; }
+        public string PackUrl, PackSha256;
+        public long PackBytes;
     }
 
     /// <summary>助手自己的更新：查 GitHub 最新版，或者直接从房主那里拿（国内打不开 GitHub 也能更新）。
@@ -53,6 +55,15 @@ namespace CalradiaLink
             {
                 var a = (Dictionary<string, object>)o;
                 string name = a["name"] as string ?? "";
+                if (name.StartsWith("CalradiaLink-Mods-", StringComparison.OrdinalIgnoreCase)
+                    && name.EndsWith(".calpack", StringComparison.OrdinalIgnoreCase))
+                {
+                    r.PackUrl = a["browser_download_url"] as string;
+                    r.PackBytes = Convert.ToInt64(a["size"]);
+                    if (a.TryGetValue("digest", out var pd) && pd is string hash && hash.StartsWith("sha256:"))
+                        r.PackSha256 = hash.Substring(7);
+                    continue;
+                }
                 if (!name.StartsWith("CalradiaLink-v", StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
                 r.Url = a["browser_download_url"] as string;
                 r.Bytes = Convert.ToInt64(a["size"]);
@@ -78,6 +89,42 @@ namespace CalradiaLink
                 .Select(l => { int i = l.IndexOf('：'); return i > 0 && i < 20 ? l.Substring(0, i) : (l.Length > 30 ? l.Substring(0, 30) + "…" : l); })
                 .Take(max).ToList();
             return string.Join("、", lines);
+        }
+
+        // 整合包与助手更新独立存放，只有用户选择下载时才取大文件。
+        public static string DownloadPack(AppRelease r, string mirror, Action<string> status, Action<long, long> progress)
+        {
+            if (string.IsNullOrEmpty(r.PackUrl) || !Regex.IsMatch(r.PackSha256 ?? "", @"\A[0-9a-fA-F]{64}\z"))
+                throw new InvalidDataException("发布页缺少完整包或校验值。可从 GitHub Releases 下载 .calpack 后选择「导入整合包」。");
+            string path = Path.Combine(Path.GetTempPath(), "CalradiaLink-" + Guid.NewGuid().ToString("N") + ".calpack");
+            try
+            {
+                status?.Invoke($"正在下载完整整合包（{Fmt.Size(r.PackBytes)}）");
+                Web.DownloadFile((mirror ?? "").Trim() + r.PackUrl, path, progress);
+                status?.Invoke("正在核对整合包 SHA256…");
+                if (new FileInfo(path).Length != r.PackBytes ||
+                    !string.Equals(Hashing.Sha256File(path), r.PackSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("整合包校验失败，未安装。请重新下载。");
+                return path;
+            }
+            catch
+            {
+                ClearPackDownload(path);
+                throw;
+            }
+        }
+
+        // 只清理由此次下载创建的临时文件，不碰拖入或手选的整合包。
+        public static void ClearPackDownload(string path)
+        {
+            if (string.IsNullOrEmpty(path) ||
+                !string.Equals(Path.GetDirectoryName(path), Path.GetTempPath().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
+                !Regex.IsMatch(Path.GetFileName(path), @"\ACalradiaLink-[0-9a-f]{32}\.calpack\z")) return;
+            foreach (var file in new[] { path, path + ".part" })
+            {
+                try { File.Delete(file); }
+                catch (Exception ex) { Log.Warn("临时下载文件暂时无法清理：" + ex.Message); }
+            }
         }
 
         static string StagingDir(string tag)
