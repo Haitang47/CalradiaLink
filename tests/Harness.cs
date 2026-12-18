@@ -257,6 +257,7 @@ namespace CalradiaLink
                 NoInheritSteps(root);
                 CheckupAndBackupSteps(root, realGame);
                 CoopSettingsSteps(root);
+                DiplomacySteps(root);
 
                 // -----------------------------------------------------------
                 Console.WriteLine("== 5. 成员提交新模组给房主");
@@ -960,6 +961,50 @@ namespace CalradiaLink
         }
 
         /// <summary>Coop 服务器设置：读、只改值、注释格式不动、加回被注释掉的项、坏文件不写。</summary>
+        static void DiplomacySteps(string root)
+        {
+            var path = Path.Combine(root, "test-diplomacy.json");
+            var original = "{\"EnableWarExhaustion\":false,\"EnableMessengerRestictions\":false,\"Other\":1.25,\"Extra\":[3,4]}";
+            File.WriteAllText(path, original);
+            var cfg = new DiplomacySettings(path);
+            var fields = DiplomacySettings.Fields.ToDictionary(f=>f.Key,f=>cfg.Get(f));
+            Check(!(bool)fields["EnableWarExhaustion"] && !(bool)fields["EnableMessengerRestictions"] &&
+                !cfg.Save(fields) && File.ReadAllText(path)==original, "外交保留原有开关，无修改不写文件");
+            using (var form = new DiplomacyForm(cfg,()=>false))
+            {
+                form.Show();
+                Shot(form,Path.Combine(root,"ui-diplomacy.png"));
+                form.Size = UiMetrics.ScaledSize(540,475);
+                form.SelectPage(1);
+                Shot(form,Path.Combine(root,"ui-diplomacy-war.png"));
+                form.SelectPage(2);
+                Shot(form,Path.Combine(root,"ui-diplomacy-kingdom.png"));
+                form.Close();
+            }
+            fields["MessengerTravelTime"]=11;
+            bool denied=false;
+            try { cfg.Save(fields); } catch (InvalidDataException) { denied=true; }
+            Check(denied && File.ReadAllText(path)==original, "行程上限 10 天");
+            fields["MessengerTravelTime"]=0;
+            fields["EnableMessengerRestictions"]=true;
+            cfg.Save(fields);
+            var saved = Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
+            Check(saved.Count==5 && (int)saved["MessengerTravelTime"]==0 && (bool)saved["EnableMessengerRestictions"] &&
+                !(bool)saved["EnableWarExhaustion"] && Convert.ToDouble(saved["Other"])==1.25 &&
+                saved.ContainsKey("Extra") && File.ReadAllText(path+".bak")==original, "外交只改选中项并保留备份");
+            fields["MessengerTravelTime"]=3;
+            cfg.Save(fields);
+            Check(new DiplomacySettings(path).Exists,"多次保存替换备份");
+            fields["MessengerTravelTime"]=2;
+            File.WriteAllText(path,"{");
+            denied=false;
+            try { cfg.Save(fields); } catch (IOException) { denied=true; }
+            Check(denied && File.ReadAllText(path)=="{","保护外部修改");
+            denied=false;
+            try { new DiplomacySettings(path); } catch (InvalidDataException) { denied=true; }
+            Check(denied,"拒绝损坏的外交设置");
+        }
+
         static void CoopSettingsSteps(string root)
         {
             Console.WriteLine("== 4h. Coop 服务器设置");

@@ -307,7 +307,7 @@ namespace CalradiaLink
             btnBackups = Btn("存档备份", ShowBackups);
             btnCoopSettings = Btn("服务器设置", ShowCoopSettings);
             var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, BusyBtn("启动骑砍2", () => { tabs.SelectedIndex = 2; Launch(); }, false),
-                Btn("联机体检", ShowCheckup), btnBackups, btnCoopSettings);
+                Btn("联机体检", ShowCheckup), btnBackups, btnCoopSettings, Btn("外交设置", ShowDiplomacySettings));
             Theme.CollapseWhenEmpty(lblCoopDetail);
             var coopCard = new Card("Coop 服务器", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
 
@@ -1788,6 +1788,19 @@ namespace CalradiaLink
             if (backupForm != null && !backupForm.IsDisposed) { backupForm.Activate(); return; }
             backupForm = new SaveBackupForm(Backups, S, () => coopLocal != null);
             backupForm.Show(this);
+        }
+
+        DiplomacyForm diplomacyForm;
+        void ShowDiplomacySettings()
+        {
+            if (diplomacyForm != null && !diplomacyForm.IsDisposed) { diplomacyForm.Activate(); return; }
+            try
+            {
+                diplomacyForm = new DiplomacyForm(new DiplomacySettings(DiplomacySettings.DefaultPath),
+                    () => game != null && GameLauncher.IsRunning(game));
+                diplomacyForm.Show(this);
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "外交设置", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
         CoopSettingsForm coopSettingsForm;

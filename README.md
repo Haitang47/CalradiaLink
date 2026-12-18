@@ -6,29 +6,25 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-v0.9.0.zip) | Windows 版，含 EasyTier 组件 |
-| [第 5 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack) | 游戏 v1.5.7，含 Coop v0.1.9、中文补丁和其他模组，共 11 个，约 884 MiB |
+| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-v0.9.1.zip) | 解压到独立文件夹，运行 CalradiaLink.exe |
+| [第 9 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-Mods-v9-Coop-v0.1.9.calpack) | 初次安装，含 Coop、中文补丁、外交和其他模组 |
+| [第 9 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-R9-CoopChinese-v1.3.1-Diplomacy.calpatch) | 同系列第 5 至 8 版可直接升级，约 27 MB |
 
-1. 解压助手 ZIP，运行程序。点左侧「下载完整包」，核对提示后确认导入。已有文件时，点右上角「导入整合包」选择原始 .calpack 文件即可。房主发来的 .calpatch 更新包也用「导入整合包」。
-2. 安装完成后点「启动骑砍2」。进游戏后，房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。房间和网络设置见下方指南。
+### 怎么更新
 
-导入前先退出游戏及其官方启动器。游戏本体需要另行安装。直接从助手下载时，无需另外保存大文件。助手会核对 GitHub 附件的 SHA256，导入后清理临时包。自行下载的文件会保留。
+1. 房主先备份存档，所有人退出游戏、服务器和官方启动器。用助手检查更新，或下载 [助手 v0.9.1](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-v0.9.1.zip) 解压运行。
+2. 已用同系列第 5 至 8 版的玩家，在「导入整合包」选 [第 9 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-R9-CoopChinese-v1.3.1-Diplomacy.calpatch)，约 27 MB。新玩家或提示基础文件不一致时，选「下载完整包」安装 [第 9 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.1/CalradiaLink-Mods-v9-Coop-v0.1.9.calpack)。两个包选一个即可，不用解压。
 
-![成员看到的界面：房主开好了服务器、加了新模组](docs/screenshot-member.png)
+### 这次改了什么
 
-## 已装第 5 或第 6 版的朋友
+- **联机助手** 在「联机房间 → 外交设置」调整信使时间、费用、遇袭和人物限制，也可改战报、战争疲劳、结盟及宣战规则。设置保存在本机，改动前自动备份原文件。开启战争疲劳会改变议和与战争结果，先与房主商量好。所属王国交战期间，开启战争疲劳和地图战报才能看见对应面板。
+- **CoopChinese v1.3.1** 针对信使抵达后进入城镇或城堡场景失败的问题，改走原有野外对话流程。对话时由服务器暂停全房间的大地图时间，最后一人结束后按原速度恢复。保留手动暂停，掉线会解除对话占用。只更新助手不会装上补丁。
+- **整合包** 面向骑砍 2 v1.5.7 和 Coop v0.1.9。保留独立经验倍率、同伴和家族部队支数调整。更新包带原版 Diplomacy v1.5.7 和 UIExtenderEx v3.0.3，兼容不同版本的界面缓存。房主、服务端和所有成员都要用同一套模组，重新开服。只用旧档副本试玩。
+- **验证范围** 已离线验证信使分支、COOP 消息和时间广播、并发对话、断线和重复导入。尚未双人实机验证，仍需核对对话归属、金币同步和读档。
 
-1. 房主先另存游戏并备份，所有人退出游戏、服务器和官方启动器。更新到 [联机助手 v0.9.0](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-v0.9.0.zip)。助手更新只更新程序。
-2. 大家各自点「导入整合包」，按顺序选下表的文件。原样的第 5 版和第 6 版模组相同，均可从 01 开始。用过其他版本的房主应重新发布清单，再导出适合自己房间的更新包。导入时助手会核对未打包的模组。若提示不一致，先和房主同步。
+进游戏后，房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。游戏本体需另行安装。直接从助手下载时会核对 GitHub 附件的 SHA256，导入后清理临时包。
 
-| 依次导入 | 内容 |
-| --- | --- |
-| [01 · CoopChinese v1.3.0](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/01-CoopChinese-v1.3.0-R6-R7.calpatch) | 升级已有中文补丁至第 7 版整合包。玩家当族长的家族至少可带 999 名同伴、派 99 支部队。单支部队人数不变。 |
-| [02 · Diplomacy v1.5.7](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/02-Diplomacy-v1.5.7-R7-R8.calpatch) | 在第 7 版上添加外交模组，生成第 8 版。需要信使时全房间都装，否则都停在 01。 |
-
-## 新玩家
-
-下载助手 ZIP，解压到独立目录并运行 CalradiaLink.exe。点「下载完整包」导入 [第 5 版基础包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.0/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack)，再和房主一样导入需要的更新包。支持骑马与砍杀 2 v1.5.7 和 Bannerlord Coop v0.1.9，游戏本体需另行安装。
+![联机房间](docs/screenshot-member.png)
 
 ## 经验和信使
 
@@ -36,9 +32,7 @@
 
 按 N 进入百科，找到一名已知的领主或贵族，点「派遣信使」，回到陆地大地图等待抵达。可在模组选项的 Diplomacy 信使栏目调整时间和费用。若打算移除外交模组，请恢复到启用之前的存档副本。
 
-**验证范围**  已通过增量导入、重复导入、游戏接口和离线控制台测试。尚未做双人实机测试，尤其要验证远程对话归属、交易同步和读档。请保留旧存档。
-
-[Diplomacy v1.5.7](https://github.com/DiplomacyTeam/Bannerlord.Diplomacy/releases/tag/v1.5.7) 由 DiplomacyTeam 及贡献者开发，源自 Katarn2000x 的 DiplomacyFixes。02 仅重新封装原始文件，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，限非商业用途。其他模组归各原作者所有。分享前请确认对应授权，尤其是 [Bannerlord Coop 许可](https://github.com/Bannerlord-Coop-Team/BannerlordCoop/blob/v0.1.9/LICENSE)。
+[Diplomacy v1.5.7](https://github.com/DiplomacyTeam/Bannerlord.Diplomacy/releases/tag/v1.5.7) 由 DiplomacyTeam 及贡献者开发，源自 Katarn2000x 的 DiplomacyFixes。整合包内的 Diplomacy 保持原版文件，兼容修复由 CoopChinese 单独提供，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，限非商业用途。其他模组归各原作者所有。分享前请确认对应授权，尤其是 [Bannerlord Coop 许可](https://github.com/Bannerlord-Coop-Team/BannerlordCoop/blob/v0.1.9/LICENSE)。
 
 ## 只发新增的模组（更新包）
 
