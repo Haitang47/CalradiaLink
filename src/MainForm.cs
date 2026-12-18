@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using static CalradiaLink.UiMetrics;
 
 namespace CalradiaLink
 {
@@ -63,8 +64,8 @@ namespace CalradiaLink
         int backupBusy;
 
         // ---------- 控件 ----------
-        static readonly Font UiFont = Theme.Body;
-        static readonly Font BoldFont = Theme.Bold;
+        static Font UiFont => Theme.Body;
+        static Font BoldFont => Theme.Bold;
         Label lblGame, lblStatus, lblConn, lblPack, lblPlanWarn, lblProgress, lblLaunchInfo, lblLaunchWarn, lblGameAddr, lblCoopGuide;
         Label lblCoopState, lblCoopDetail;
         TextBox txtNick, txtRoom, txtSecret, txtPeers, txtPackName, txtLog;
@@ -99,13 +100,10 @@ namespace CalradiaLink
             this.gameDirOverride = gameDirOverride;
             S = Settings.Load();
             Text = $"{AppInfo.Name} v{AppInfo.Version}" + (Elevation.IsAdmin() ? "（管理员）" : "");
+            AutoScaleMode = AutoScaleMode.None;
             Font = UiFont;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            var work = Screen.FromPoint(Cursor.Position).WorkingArea;
-            float scale = DeviceDpi / 96f;
-            Size = new Size(Math.Min(1220, (int)(work.Width / scale)), Math.Min(800, (int)(work.Height / scale)));
-            MinimumSize = new Size(Math.Min(980, Width), Math.Min(660, Height));
+            Size = FitWindow(1220, 800);
+            MinimumSize = FitWindow(600, 500);
             StartPosition = FormStartPosition.CenterScreen;
             BuildUi();
             Log.Line += s => UI(() =>
@@ -137,8 +135,8 @@ namespace CalradiaLink
             ForeColor = Theme.Text;
             try { Icon = Theme.AppIcon; } catch { }
 
-            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 72, ColumnCount = 4, RowCount = 1,
-                BackColor = Theme.Surface, Padding = new Padding(24, 0, 8, 0), Margin = Padding.Empty };
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = Px(72), ColumnCount = 4, RowCount = 1,
+                BackColor = Theme.Surface, Padding = Gap(24, 0, 8, 0), Margin = Padding.Empty };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -146,10 +144,10 @@ namespace CalradiaLink
             header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var title = new Label { AutoSize = true, Font = Theme.Title, Text = NavBar.Titles[0], Anchor = AnchorStyles.Left, Margin = Padding.Empty };
             lblGame = new Label { AutoEllipsis = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.TextMuted,
-                Margin = new Padding(18,5,8,0), UseMnemonic = false };
+                Margin = Gap(18,5,8,0), UseMnemonic = false };
             var import = BusyBtn("导入整合包", ImportPack, true);
             import.Anchor = AnchorStyles.Right;
-            import.Padding = new Padding(18,5,18,5);
+            import.Padding = Gap(18,5,18,5);
             import.Margin = Padding.Empty;
             header.Controls.Add(title, 0, 0);
             header.Controls.Add(lblGame, 1, 0);
@@ -170,7 +168,7 @@ namespace CalradiaLink
             banner = new Banner();
 
             // ----- 状态栏 -----
-            var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Surface, Padding = new Padding(27, 0, 27, 0) };
+            var statusBar = new Panel { Dock = DockStyle.Bottom, Height = Px(34), BackColor = Theme.Surface, Padding = Gap(27, 0, 27, 0) };
             statusBar.Paint += (s, e) => { using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, 0, 0, statusBar.Width, 0); };
             lblStatus = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.TextMuted, AutoEllipsis = true, UseMnemonic = false };
             statusBar.Controls.Add(lblStatus);
@@ -182,6 +180,21 @@ namespace CalradiaLink
             sheet.Controls.Add(statusBar);
             Controls.Add(sheet);
             Controls.Add(nav);
+            void ReflowFrame()
+            {
+                if (WindowState == FormWindowState.Minimized) return;
+                nav.AutoScroll = ClientSize.Height < Px(484);
+                bool small = ClientSize.Width < Px(1020);
+                nav.Compact(small);
+                bool narrow = ClientSize.Width < Px(780);
+                header.Height = Px(narrow ? 56 : 72);
+                lblGame.Visible = !narrow;
+                title.Font = narrow ? Theme.Big : Theme.Title;
+                foreach (TabPage page in tabs.TabPages)
+                    page.Padding = narrow ? Gap(10, 4, 10, 4) : Gap(24, 6, 24, 6);
+            }
+            ClientSizeChanged += (s,e) => ReflowFrame();
+            ReflowFrame();
             AllowDrop = true;
             string DropPath(DragEventArgs e) => e.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Length == 1 &&
                 paths[0].EndsWith(".calpack", StringComparison.OrdinalIgnoreCase) ? paths[0] : null;
@@ -200,7 +213,7 @@ namespace CalradiaLink
         {
             var page = NewPage("联机");
 
-            var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Dock = DockStyle.Fill, Margin = new Padding(0) };
+            var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, RowCount = 8, Dock = DockStyle.Fill, Margin = new Padding(0) };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -210,14 +223,14 @@ namespace CalradiaLink
             rbHost = new UiToggle { Text = "创建房间" };
             rbMember = new UiToggle { Text = "加入房间" };
             rbHost.CheckedChanged += (s, e) => { UpdateRoleUi(); nav?.Invalidate(); OnRoleChanged(); };
-            var roleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 4, 16, 4) };
+            var roleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Gap(0, 4, 16, 4) };
             roleRow.Controls.Add(rbHost);
             roleRow.Controls.Add(rbMember);
 
             txtRoom = Txt();
             txtSecret = Txt();
             txtSecret.UseSystemPasswordChar = true;
-            cboMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 16, 4) };
+            cboMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Gap(0, 4, 16, 4) };
             cboMode.Items.AddRange(new object[]
             {
                 "EasyTier  ·  内置组网（需管理员）",
@@ -231,43 +244,64 @@ namespace CalradiaLink
                 UpdateRoleUi();
             };
             txtPeers = Txt();
-            cboHost = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 16, 4), MaxDropDownItems = 20 };
+            cboHost = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Gap(0, 4, 16, 4), MaxDropDownItems = 20 };
             cboHost.DropDown += (s, e) => FillSteamFriends();
             lblHostAddr = Lbl("房主地址");
-            lblHostHint = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(0, 4, 3, 4), Anchor = AnchorStyles.Left, UseMnemonic = false };
+            lblHostHint = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = Gap(0, 4, 3, 4), Anchor = AnchorStyles.Left, UseMnemonic = false };
 
-            grid.Controls.Add(Lbl("昵称"), 0, 0); grid.Controls.Add(Framed(txtNick), 1, 0);
-            grid.Controls.Add(Lbl("身份"), 2, 0); grid.Controls.Add(roleRow, 3, 0);
-            grid.Controls.Add(Lbl("房间名"), 0, 1); grid.Controls.Add(Framed(txtRoom), 1, 1);
-            grid.Controls.Add(Lbl("房间密码"), 2, 1); grid.Controls.Add(Framed(txtSecret), 3, 1);
-            grid.Controls.Add(Lbl("联机方式"), 0, 2);
-            grid.Controls.Add(new ComboFrame(cboMode), 1, 2);
-            grid.Controls.Add(lblHostHint, 2, 2); grid.SetColumnSpan(lblHostHint, 2);
             lblRelay = Lbl("中继节点");
             relayFrame = Framed(txtPeers);
             hostFrame = new ComboFrame(cboHost);
-            grid.Controls.Add(lblHostAddr, 0, 3); grid.Controls.Add(hostFrame, 1, 3);
-            grid.SetColumnSpan(hostFrame, 3);
-            grid.Controls.Add(lblRelay, 0, 4); grid.Controls.Add(relayFrame, 1, 4);
-            grid.SetColumnSpan(relayFrame, 3);
+            var fields = new (Label name, Control field)[]
+            {
+                (Lbl("昵称"), Framed(txtNick)), (Lbl("身份"), roleRow),
+                (Lbl("房间名"), Framed(txtRoom)), (Lbl("房间密码"), Framed(txtSecret)),
+                (Lbl("联机方式"), new ComboFrame(cboMode)), (lblHostAddr, hostFrame), (lblRelay, relayFrame)
+            };
+            bool? single = null;
+            void ArrangeFields(bool compact)
+            {
+                if (single == compact) return;
+                single = compact;
+                grid.SuspendLayout();
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    var pair = fields[i];
+                    int col = compact || i >= 4 ? 0 : i % 2 * 2;
+                    int row = compact ? (i < 5 ? i : i+1) : (i < 5 ? i/2 : i-2);
+                    void Place(Control c, int x, int span)
+                    {
+                        if (c.Parent == null) grid.Controls.Add(c, x, row);
+                        else grid.SetCellPosition(c, new TableLayoutPanelCellPosition(x, row));
+                        grid.SetColumnSpan(c, span);
+                    }
+                    Place(pair.name, col, 1);
+                    Place(pair.field, col+1, compact || i>=5 ? 3 : 1);
+                }
+                if (lblHostHint.Parent == null) grid.Controls.Add(lblHostHint);
+                grid.SetCellPosition(lblHostHint, new TableLayoutPanelCellPosition(compact ? 1 : 2, compact ? 5 : 2));
+                grid.SetColumnSpan(lblHostHint, compact ? 3 : 2);
+                grid.ResumeLayout(true);
+            }
+            ArrangeFields(false);
 
             btnConnect = Btn("连接", () => Connect(), ButtonKind.Primary);
-            btnConnect.MinimumSize = new Size(88, 32);
+            btnConnect.MinimumSize = ScaledSize(88, 32);
             btnDisconnect = Btn("断开", Disconnect);
             btnEtDownload = Btn("下载组网组件", () => DownloadEasyTier(null));
-            lblConn = new Label { AutoSize = true, Font = BoldFont, ForeColor = Theme.TextMuted, Margin = new Padding(6, 10, 3, 3), Text = "未连接", UseMnemonic = false };
+            lblConn = new Label { AutoSize = true, Font = BoldFont, ForeColor = Theme.TextMuted, Margin = Gap(6, 10, 3, 3), Text = "未连接", UseMnemonic = false };
             btnCopySteamId = Btn("复制我的 Steam ID", CopySteamId);
-            chkAutoConnect = new CheckBox { Text = "自动重连上次的房间", AutoSize = true, Margin = new Padding(0, 10, 16, 3), ForeColor = Theme.TextMuted };
+            chkAutoConnect = new CheckBox { Text = "自动重连上次的房间", AutoSize = true, Margin = Gap(0, 10, 16, 3), ForeColor = Theme.TextMuted };
             btnRelays = Btn("中继设置", () => { editRelays = !editRelays; UpdateRoleUi(); }, ButtonKind.Ghost);
             btnDetails = Btn("连接详情", ShowPeers);
             var actions = Flow(btnConnect, btnDisconnect, btnEtDownload, btnCopySteamId, btnDetails, btnRelays, chkAutoConnect, lblConn);
-            actions.Margin = new Padding(0, 10, 0, 0);
+            actions.Margin = Gap(0, 10, 0, 0);
             var roomCard = new Card("连接设置", VStack((grid, 0), (actions, 0)));
 
             // ----- Coop 房间：房主开没开服务器、怎么进 -----
-            lblCoopState = new Label { AutoSize = true, Font = Theme.Big, Margin = new Padding(0, 0, 0, 9), UseMnemonic = false };
-            lblCoopDetail = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(0, 0, 0, 4), UseMnemonic = false };
-            lblGameAddr = new Label { AutoSize = true, Margin = new Padding(0, 4, 0, 12), UseMnemonic = false };
+            lblCoopState = new Label { AutoSize = true, Font = Theme.Big, Margin = Gap(0, 0, 0, 9), UseMnemonic = false };
+            lblCoopDetail = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = Gap(0, 0, 0, 4), UseMnemonic = false };
+            lblGameAddr = new Label { AutoSize = true, Margin = Gap(0, 4, 0, 12), UseMnemonic = false };
             btnCopyCoopAddr = Btn("复制直连地址", CopyCoopAddress);
             btnCopyCoopPwd = Btn("复制 Coop 密码", CopyCoopPassword);
             btnBackups = Btn("存档备份", ShowBackups);
@@ -277,7 +311,34 @@ namespace CalradiaLink
             Theme.CollapseWhenEmpty(lblCoopDetail);
             var coopCard = new Card("Coop 服务器", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
 
-            lvMembers = MakeList(false, ("昵称", 78), ("线路", 62), ("延迟", 64), ("版本", 62), ("整合包", 76), ("身份", 48));
+            lvMembers = MakeList(false, false, ("昵称", 84), ("线路", 78), ("延迟", 65), ("版本", 60), ("整合包", 76), ("身份", 48));
+            // 六个基本字段在小窗口里也能读到。列表滚动条占用的宽度已从 ClientSize 中扣除。
+            int[] baseWidths = lvMembers.Columns.Cast<ColumnHeader>().Select(c => c.Width).ToArray();
+            int[] compactWidths = { Px(76), Px(76), Px(56), Px(51), Px(68), Px(42) };
+            bool sizingMembers = false;
+            void FitMembers()
+            {
+                if (sizingMembers || !lvMembers.Visible || lvMembers.ClientSize.Width <= 0) return;
+                sizingMembers = true;
+                lvMembers.BeginUpdate();
+                try
+                {
+                    int remaining = lvMembers.ClientSize.Width - Px(4);
+                    int free = remaining - compactWidths.Sum();
+                    double factor = Math.Min(1, Math.Max(0, (double)free / Math.Max(1, baseWidths.Sum()-compactWidths.Sum())));
+                    for (int i = 0; i < baseWidths.Length; ++i)
+                    {
+                        int w = compactWidths[i] + (int)(factor * (baseWidths[i] - compactWidths[i]));
+                        if (i == 0) w += Math.Max(0, remaining - baseWidths.Sum()) / 2;
+                        if (i == baseWidths.Length - 1) w = Math.Max(w, remaining);
+                        remaining -= w;
+                        if (lvMembers.Columns[i].Width != w) lvMembers.Columns[i].Width = w;
+                    }
+                }
+                finally { lvMembers.EndUpdate(); sizingMembers = false; }
+            }
+            lvMembers.ClientSizeChanged += (s,e) => FitMembers();
+            lvMembers.VisibleChanged += (s,e) => FitMembers();
             lvMembers.ShowItemToolTips = true;
             membersEmpty = new Label { Text = "连接房间后，成员和同步状态会显示在这里。", Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.TextMuted };
@@ -287,37 +348,64 @@ namespace CalradiaLink
             lvMembers.Visible = false;
             var membersCard = new Card("房间成员", people);
 
-            // 下半部分左右分：Coop 房间 | 房间成员
-            var lower = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
-            lower.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            lower.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            // 空间充足时左右排列；变窄后按内容高度上下排列，不压缩表头和按钮。
+            var lower = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty };
+            lower.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47));
+            lower.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53));
             lower.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            coopCard.Dock = DockStyle.Fill;
-            coopCard.Margin = new Padding(0, 0, 12, 12);
-            membersCard.Dock = DockStyle.Fill;
+            lower.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+            coopCard.Dock = membersCard.Dock = DockStyle.Fill;
             lower.Controls.Add(coopCard, 0, 0);
             lower.Controls.Add(membersCard, 1, 0);
-
-            page.Controls.Add(VStack((roomCard, 0), (lower, 100)));
+            bool? stacked = null;
+            int RoomHeight(int w)
+            {
+                ArrangeFields(w < Px(700));
+                bool stack = w < Px(915);
+                if (stacked != stack)
+                {
+                    stacked = stack;
+                    lower.SuspendLayout();
+                    lower.SetCellPosition(membersCard, new TableLayoutPanelCellPosition(stack ? 0 : 1, stack ? 1 : 0));
+                    lower.SetColumnSpan(coopCard, stack ? 2 : 1);
+                    lower.SetColumnSpan(membersCard, stack ? 2 : 1);
+                    lower.RowStyles[0].SizeType = stack ? SizeType.Absolute : SizeType.Percent;
+                    lower.RowStyles[1].SizeType = stack ? SizeType.Percent : SizeType.Absolute;
+                    lower.RowStyles[1].Height = stack ? 100 : 0;
+                    coopCard.Margin = Gap(0,0,stack ? 0 : 12,12);
+                    lower.ResumeLayout(true);
+                }
+                int top = RequiredHeight(roomCard, w);
+                int coop = RequiredHeight(coopCard, stack ? w : w*47/100) + Px(4);
+                int row = stack ? coop : 100;
+                if (lower.RowStyles[0].Height != row) lower.RowStyles[0].Height = row;
+                return top + (stack ? coop + Px(206) : Math.Max(coop, Px(205)));
+            }
+            var room = new PageViewport(VStack((roomCard, 0), (lower, 100)), RoomHeight);
+            foreach (Control c in new Control[] { lblCoopDetail, lblCoopState, lblGameAddr, lblHostHint, lblConn, btnCopyCoopAddr })
+                c.TextChanged += (s,e) => room.PerformLayout();
+            foreach (Control c in new Control[] { relayFrame, hostFrame, btnBackups, btnCoopSettings, btnCopyCoopAddr, btnCopyCoopPwd, btnCopySteamId, btnConnect, btnDisconnect, btnDetails, btnRelays, btnEtDownload })
+                c.VisibleChanged += (s,e) => room.PerformLayout();
+            page.Controls.Add(room);
             return page;
         }
 
         TabPage BuildPackTab()
         {
             var page = NewPage("整合包");
-            lblPack = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Body, Margin = new Padding(2, 0, 3, 14), Text = "还没有整合包", UseMnemonic = false };
+            lblPack = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Body, Margin = Gap(2, 0, 3, 14), Text = "还没有整合包", UseMnemonic = false };
 
             // ----- 房主 -----
             txtPackName = Txt();
             var nameBox = Framed(txtPackName, 190);
-            nameBox.Margin = new Padding(0, 3, 10, 3);
+            nameBox.Margin = Gap(0, 3, 10, 3);
             var hostTools = Flow(Lbl("名称"), nameBox,
                 Btn("从启动器导入", UseLauncherSelection),
                 Btn("上移", () => MoveSelected(-1)), Btn("下移", () => MoveSelected(1)),
                 Btn("自动排序", AutoSort), Btn("Coop 联机模式", CoopPreset), BusyBtn("发布整合包", Publish, true));
             var hostHint = new Label
             {
-                AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(0, 4, 3, 8),
+                AutoSize = true, ForeColor = Theme.TextMuted, Margin = Gap(0, 4, 3, 8),
                 Text = "按列表顺序加载。勾选本地 Coop 后，发布和导出会带上客户端文件。请在授权范围内分享。",
             };
             lvMods = MakeList(true, ("模组", 212), ("Id", 195), ("版本", 98), ("来源", 78), ("状态", 136));
@@ -331,7 +419,7 @@ namespace CalradiaLink
 
             lvPending = MakeList(false, ("提交人", 110), ("模组", 220), ("版本", 100), ("大小", 90), ("时间", 110));
             var pendingTools = Flow(BusyBtn("接受并发布", AcceptPending, true), BusyBtn("拒绝", RejectPending, false), Btn("刷新", RefreshPending));
-            pendingTools.Margin = new Padding(0, 8, 0, 0);
+            pendingTools.Margin = Gap(0, 8, 0, 0);
             var modsCard = new Card("模组与加载顺序", VStack((hostTools, 0), (hostHint, 0), (lvMods, 100)));
             pendingCard = new Card("待审核的模组", VStack((lvPending, 100), (pendingTools, 0)));
 
@@ -342,7 +430,7 @@ namespace CalradiaLink
             // ----- 成员 -----
             var memberTools = Flow(BusyBtn("一键同步", SyncNow, true), BusyBtn("检查更新", () => CheckPlan(true), false),
                 BusyBtn("把我的模组提交给房主…", SubmitMine, false), BusyBtn("获取 / 更新 Coop…", () => GetCoop(null), false));
-            lblPlanWarn = new Label { AutoSize = true, ForeColor = Theme.Danger, Margin = new Padding(0, 4, 3, 6), UseMnemonic = false };
+            lblPlanWarn = new Label { AutoSize = true, ForeColor = Theme.Danger, Margin = Gap(0, 4, 3, 6), UseMnemonic = false };
             lvPlan = MakeList(false, ("模组", 180), ("房主版本", 92), ("我的版本", 92), ("状态", 160), ("需下载", 84), ("备注", 180));
             lvPlan.DoubleClick += (s, e) => OpenSelfInstallPage();
             Theme.CollapseWhenEmpty(lblPlanWarn);
@@ -353,9 +441,9 @@ namespace CalradiaLink
             center.Controls.Add(hostPanel);
             center.Controls.Add(memberPanel);
 
-            progress = new ProgressBar { Dock = DockStyle.Fill, Maximum = 1000, Height = 16, Margin = new Padding(8, 12, 8, 3), Visible = false };   // 忙的时候才显示
-            lblProgress = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(3, 11, 3, 3) };
-            var bottom = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 8) };
+            progress = new ProgressBar { Dock = DockStyle.Fill, Maximum = 1000, Height = Px(16), Margin = Gap(8, 12, 8, 3), Visible = false };   // 忙的时候才显示
+            lblProgress = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = Gap(3, 11, 3, 3) };
+            var bottom = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Dock = DockStyle.Fill, Margin = Gap(0, 0, 0, 8) };
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -365,7 +453,22 @@ namespace CalradiaLink
             bottom.Controls.Add(progress, 2, 0);
             bottom.Controls.Add(lblProgress, 3, 0);
 
-            page.Controls.Add(VStack((lblPack, 0), (center, 100), (bottom, 0)));
+            int PackHeight(int w)
+            {
+                int rows = RequiredHeight(lblPack, w) + RequiredHeight(bottom, w) + Px(255);
+                int usable = Math.Max(1, w - Px(36));
+                if (rbHost.Checked)
+                    return rows + RequiredHeight(hostTools, usable) + RequiredHeight(hostHint, usable)
+                        + (pendingCard.Visible ? Px(230) : 0);
+                return rows + RequiredHeight(memberTools, usable) + RequiredHeight(lblPlanWarn, usable);
+            }
+            var packs = new PageViewport(VStack((lblPack, 0), (center, 100), (bottom, 0)), PackHeight);
+            foreach (Control c in new Control[] { lblPack, lblPlanWarn, pendingCard, hostPanel })
+            {
+                c.TextChanged += (s,e) => packs.PerformLayout();
+                c.VisibleChanged += (s,e) => packs.PerformLayout();
+            }
+            page.Controls.Add(packs);
             return page;
         }
 
@@ -381,34 +484,39 @@ namespace CalradiaLink
             }
             rbPlayOnline = PlayBtn("Coop 联机", Settings.PlayOnline);
             rbPlaySingle = PlayBtn("单机模组", Settings.PlaySingle);
-            lblPlayHint = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(8, 10, 3, 3), UseMnemonic = false };
+            lblPlayHint = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Margin = Gap(8, 10, 3, 3), UseMnemonic = false };
             var playCard = new Card(null, Flow(rbPlayOnline, rbPlaySingle, lblPlayHint));
 
-            lblLaunchInfo = new Label { AutoSize = true, Font = BoldFont, Margin = new Padding(0, 0, 3, 4), UseMnemonic = false };
-            lblLaunchWarn = new Label { AutoSize = true, ForeColor = Theme.Danger, Margin = new Padding(0, 0, 3, 6), UseMnemonic = false };
-            lstOrder = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 30 };
+            lblLaunchInfo = new Label { AutoSize = true, Font = BoldFont, Margin = Gap(0, 0, 3, 4), UseMnemonic = false };
+            lblLaunchWarn = new Label { AutoSize = true, ForeColor = Theme.Danger, Margin = Gap(0, 0, 3, 6), UseMnemonic = false };
+            lstOrder = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Px(30) };
             lstOrder.DrawItem += DrawOrderItem;
             Theme.CollapseWhenEmpty(lblLaunchWarn);
-            lblCoopGuide = new Label { AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 10, 3, 0), Visible = false, UseMnemonic = false };
+            lblCoopGuide = new Label { AutoSize = true, ForeColor = Theme.Text, Margin = Gap(0, 10, 3, 0), Visible = false, UseMnemonic = false };
             var orderCard = new Card("加载顺序", VStack((lblLaunchInfo, 0), (lblLaunchWarn, 0), (lstOrder, 100), (lblCoopGuide, 0)));
 
             chkWriteLauncher = new CheckBox
             {
                 Text = "同步到官方启动器，接受 Steam 邀请时沿用这套模组",
-                AutoSize = true, Margin = new Padding(0, 8, 3, 0), ForeColor = Theme.TextMuted,
+                AutoSize = true, Margin = Gap(0, 8, 3, 0), ForeColor = Theme.TextMuted,
             };
             var launch = BusyBtn("启动骑砍2", Launch, true);
             launch.Font = Theme.Big;
-            launch.Padding = new Padding(26, 6, 26, 6);
-            launch.MinimumSize = new Size(0, 42);
-            launch.Margin = new Padding(0, 0, 14, 0);
+            launch.Padding = Gap(26, 6, 26, 6);
+            launch.MinimumSize = ScaledSize(0, 42);
+            launch.Margin = Gap(0, 0, 14, 0);
             var tools = Flow(launch, Btn("解除模组 DLL 锁定", Unblock), Btn("打开模组文件夹", () => OpenFolder(game?.ModulesDir)),
                 Btn("打开备份文件夹", () => OpenFolder(game?.BackupRoot)), BusyBtn("获取 / 更新 Coop…", () => GetCoop(null), false),
                 Btn("Coop 中英对照", ShowCoopGlossary));
-            foreach (Control c in tools.Controls) if (c != launch) c.Margin = new Padding(0, 6, 8, 0);
+            foreach (Control c in tools.Controls) if (c != launch) c.Margin = Gap(0, 6, 8, 0);
             var launchCard = new Card(null, VStack((tools, 0), (chkWriteLauncher, 0)));
 
-            page.Controls.Add(VStack((playCard, 0), (orderCard, 100), (launchCard, 0)));
+            int PlayHeight(int w) => RequiredHeight(playCard,w) + RequiredHeight(launchCard,w) + Px(232)
+                + RequiredHeight(lblLaunchInfo,w-Px(36)) + RequiredHeight(lblLaunchWarn,w-Px(36)) + RequiredHeight(lblCoopGuide,w-Px(36));
+            var play = new PageViewport(VStack((playCard, 0), (orderCard, 100), (launchCard, 0)), PlayHeight);
+            foreach (Control c in new Control[] { lblPlayHint, lblLaunchWarn, lblLaunchInfo, lblCoopGuide })
+                c.TextChanged += (s, e) => play.PerformLayout();
+            page.Controls.Add(play);
             return page;
         }
 
@@ -422,9 +530,9 @@ namespace CalradiaLink
             string num = dot > 0 && dot < 5 ? t.Substring(0, dot).Trim() : "";
             string rest = num.Length > 0 ? t.Substring(dot + 2) : t;
             var r = e.Bounds;
-            TextRenderer.DrawText(e.Graphics, num, Theme.Body, new Rectangle(r.X, r.Y, 30, r.Height), Theme.TextMuted,
+            TextRenderer.DrawText(e.Graphics, num, Theme.Body, new Rectangle(r.X, r.Y, Px(30), r.Height), Theme.TextMuted,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, rest, Theme.Body, new Rectangle(r.X + 42, r.Y, r.Width - 46, r.Height), rest.StartsWith("✗") ? Theme.Danger : Theme.Text,
+            TextRenderer.DrawText(e.Graphics, rest, Theme.Body, new Rectangle(r.X + Px(42), r.Y, r.Width - Px(46), r.Height), rest.StartsWith("✗") ? Theme.Danger : Theme.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
 
@@ -437,14 +545,17 @@ namespace CalradiaLink
         }
 
         // ---------- 小工具 ----------
-        static TabPage NewPage(string text) => new TabPage(text) { Padding = new Padding(24, 6, 24, 6), BackColor = Theme.Page, UseVisualStyleBackColor = false };
-        static TextBox Txt() => new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 16, 4) };
-        static Label Lbl(string t) => new Label { Text = t, AutoSize = true, ForeColor = Theme.TextMuted, Margin = new Padding(0, 4, 10, 4), Anchor = AnchorStyles.Left };
+        static int RequiredHeight(Control c, int width) => !c.Visible ? 0 :
+            c.GetPreferredSize(new Size(Math.Max(1, width-c.Margin.Horizontal),0)).Height + c.Margin.Vertical;
+
+        static TabPage NewPage(string text) => new TabPage(text) { Padding = Gap(24, 6, 24, 6), BackColor = Theme.Page, UseVisualStyleBackColor = false };
+        static TextBox Txt() => new TextBox { Dock = DockStyle.Fill, Margin = Gap(0, 4, 16, 4) };
+        static Label Lbl(string t) => new Label { Text = t, AutoSize = true, ForeColor = Theme.TextMuted, Margin = Gap(0, 4, 10, 4), Anchor = AnchorStyles.Left };
 
         static InputBox Framed(TextBox t, int width = 0)
         {
             var f = new InputBox(t);
-            if (width > 0) f.Width = width; else f.Anchor = AnchorStyles.Left | AnchorStyles.Right;   // 固定 32 高，上下居中
+            if (width > 0) f.Width = Px(width); else f.Anchor = AnchorStyles.Left | AnchorStyles.Right;   // 与下拉框同高，上下居中
             return f;
         }
 
@@ -465,7 +576,7 @@ namespace CalradiaLink
 
         static FlowLayoutPanel Flow(params Control[] cs)
         {
-            var f = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(0, 0, 0, 2) };
+            var f = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Gap(0, 0, 0, 2) };
             f.Controls.AddRange(cs);
             return f;
         }
@@ -485,11 +596,13 @@ namespace CalradiaLink
             return t;
         }
 
-        static ListView MakeList(bool checkboxes, params (string, int)[] cols)
+        static ListView MakeList(bool checkboxes, params (string, int)[] cols) => MakeList(checkboxes, true, cols);
+
+        static ListView MakeList(bool checkboxes, bool fillLast, params (string, int)[] cols)
         {
             var lv = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, CheckBoxes = checkboxes, MultiSelect = false, Dock = DockStyle.Fill };
             foreach (var (t, w) in cols) lv.Columns.Add(t, w);
-            Theme.StyleList(lv);
+            Theme.StyleList(lv, fillLast: fillLast);
             return lv;
         }
 
@@ -1915,8 +2028,8 @@ namespace CalradiaLink
             };
             glossaryForm = new Form
             {
-                Text = "Coop 界面中英对照", Font = UiFont, Size = new Size(640, 620), StartPosition = FormStartPosition.CenterParent,
-                ShowInTaskbar = true, MinimizeBox = true, MaximizeBox = true, Padding = new Padding(6),
+                AutoScaleMode = AutoScaleMode.None, Text = "Coop 界面中英对照", Font = UiFont, Size = FitWindow(640, 620), StartPosition = FormStartPosition.CenterParent,
+                ShowInTaskbar = true, MinimizeBox = true, MaximizeBox = true, Padding = Gap(6),
             };
             glossaryForm.Controls.Add(box);
             glossaryForm.Shown += (s, e) => box.Select(0, 0);
@@ -1928,16 +2041,16 @@ namespace CalradiaLink
             using (var dlg = new Form
             {
                 Text = title, StartPosition = FormStartPosition.CenterParent, Font = UiFont, MinimizeBox = false, MaximizeBox = false,
-                FormBorderStyle = FormBorderStyle.FixedDialog, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10),
+                AutoScaleMode = AutoScaleMode.None, FormBorderStyle = FormBorderStyle.FixedDialog, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Gap(10),
             })
             {
                 int picked = -1;
-                var lbl = new Label { Text = text, AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(3, 3, 3, 12) };
+                var lbl = new Label { Text = text, AutoSize = true, MaximumSize = ScaledSize(560, 0), Margin = Gap(3, 3, 3, 12) };
                 var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
                 for (int i = 0; i < buttons.Length; i++)
                 {
                     int k = i;
-                    var b = new Button { Text = buttons[i], AutoSize = true, Padding = new Padding(8, 3, 8, 3), UseVisualStyleBackColor = true };
+                    var b = new Button { Text = buttons[i], AutoSize = true, Padding = Gap(8, 3, 8, 3), UseVisualStyleBackColor = true };
                     if (i == 0) b.Font = BoldFont;
                     b.Click += (s, e) => { picked = k; dlg.Close(); };
                     row.Controls.Add(b);
@@ -2289,7 +2402,7 @@ namespace CalradiaLink
                 MessageBox.Show(this, "你的 Modules 里没有可以提交的第三方模组。\r\n创意工坊模组和 Coop 不用提交：告诉房主去订阅/安装，房主勾上后发布即可。", AppInfo.Name);
                 return;
             }
-            using (var dlg = new Form { Text = "提交模组给房主", Size = new Size(620, 460), StartPosition = FormStartPosition.CenterParent, Font = UiFont, MinimizeBox = false, MaximizeBox = false })
+            using (var dlg = new Form { AutoScaleMode = AutoScaleMode.None, Text = "提交模组给房主", Size = FitWindow(620, 460), StartPosition = FormStartPosition.CenterParent, Font = UiFont, MinimizeBox = false, MaximizeBox = false })
             {
                 var lv = MakeList(false, ("模组", 240), ("Id", 200), ("版本", 100));
                 foreach (var m in candidates)
@@ -2297,8 +2410,8 @@ namespace CalradiaLink
                     bool inRemote = remotePack?.FindMod(m.Id) != null;
                     lv.Items.Add(new ListViewItem(new[] { m.Name + (inRemote ? "（整合包里已有）" : ""), m.Id, m.Version }) { Tag = m });
                 }
-                var ok = new Button { Text = "提交", DialogResult = DialogResult.OK, AutoSize = true, Padding = new Padding(10, 3, 10, 3) };
-                var hint = new Label { Text = "选一个你本机装好的模组，整个文件夹会发给房主，房主同意后大家都会同步到。\r\n（创意工坊模组由各人订阅，Coop 版本由房主统一管理。）", AutoSize = true, Margin = new Padding(3, 6, 3, 6) };
+                var ok = new Button { Text = "提交", DialogResult = DialogResult.OK, AutoSize = true, Padding = Gap(10, 3, 10, 3) };
+                var hint = new Label { Text = "选一个你本机装好的模组，整个文件夹会发给房主，房主同意后大家都会同步到。\r\n（创意工坊模组由各人订阅，Coop 版本由房主统一管理。）", AutoSize = true, Margin = Gap(3, 6, 3, 6) };
                 dlg.Controls.Add(VStack((hint, 0), (lv, 100), (Flow(ok), 0)));
                 dlg.AcceptButton = ok;
                 if (dlg.ShowDialog(this) != DialogResult.OK || lv.SelectedItems.Count == 0) return;

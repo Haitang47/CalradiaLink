@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using static CalradiaLink.UiMetrics;
 
 namespace CalradiaLink
 {
@@ -209,16 +210,17 @@ namespace CalradiaLink
             this.file = file;
             this.serverRunning = serverRunning;
             Text = "Coop 服务器设置";
+            AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Body;
             BackColor = Theme.Page;
-            Size = new Size(900, 680);
-            MinimumSize = new Size(900, 420);
+            Size = FitWindow(900, 680);
+            MinimumSize = FitWindow(900, 420);
             StartPosition = FormStartPosition.CenterParent;
             Icon = Theme.AppIcon;
 
             var top = new Label
             {
-                Dock = DockStyle.Top, Height = 58, Padding = new Padding(16, 10, 16, 0), ForeColor = Theme.TextMuted, UseMnemonic = false,
+                Dock = DockStyle.Top, Height = Px(58), Padding = Gap(16, 10, 16, 0), ForeColor = Theme.TextMuted, UseMnemonic = false,
                 Text = file == null
                     ? "还没找到 Coop 的配置文件。先在游戏里开一次 Coop 服务器（Host Co-op Sandbox），Coop 会自动生成它，然后再来这里改。"
                     : "游戏里的「战役选项」对联机是锁住的（连房主自己也改不了），难度要在这里改。\r\n"
@@ -228,19 +230,19 @@ namespace CalradiaLink
             {
                 top.Text += "\r\nCoop 服务器正开着：改完要先在服务器窗口里存档（Esc → 保存）、关掉服务器窗口，再重新 Host 才生效。";
                 top.ForeColor = Theme.Warning;
-                top.Height = 76;
+                top.Height = Px(76);
             }
 
             var body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Surface };
-            int y = 8;
+            int y = Px(8);
             if (file != null)
             {
                 y = Group(body, y, "难度（游戏里「战役选项」那几项）", CoopSetting.Difficulty);
-                y = Group(body, y + 10, "联机规则", CoopSetting.Rules);
+                y = Group(body, y + Px(10), "联机规则", CoopSetting.Rules);
             }
-            body.Controls.Add(new Label { Location = new Point(0, y), Size = new Size(10, 12) });
+            body.Controls.Add(new Label { Location = new Point(0, y), Size = ScaledSize(10, 12) });
 
-            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(16, 10, 16, 8), BackColor = Theme.Page };
+            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Gap(16, 10, 16, 8), BackColor = Theme.Page };
             var save = Btn("保存", () => SaveClicked(), ButtonKind.Primary);
             save.Enabled = file != null;
             bottom.Controls.Add(save);
@@ -265,25 +267,25 @@ namespace CalradiaLink
 
         int Group(Panel body, int y, string title, IEnumerable<CoopSetting> items)
         {
-            body.Controls.Add(new Label { Text = title, Font = Theme.CardTitle, AutoSize = true, Location = new Point(16, y + 6), UseMnemonic = false });
-            y += 36;
+            body.Controls.Add(new Label { Text = title, Font = Theme.CardTitle, AutoSize = true, Location = new Point(Px(16), y + Px(6)), UseMnemonic = false });
+            y += Px(36);
             foreach (var s in items)
             {
                 byKey[s.Key] = s;
                 string cur = file.Get(s.Key);
                 loaded[s.Key] = cur;
                 string shown = cur ?? s.Default;
-                body.Controls.Add(new Label { Text = s.Title, Font = Theme.Bold, AutoSize = false, Size = new Size(190, 22), Location = new Point(16, y + 4), UseMnemonic = false });
+                body.Controls.Add(new Label { Text = s.Title, Font = Theme.Bold, AutoSize = false, Size = ScaledSize(190, 22), Location = new Point(Px(16), y + Px(4)), UseMnemonic = false });
                 Control input;
                 if (s.IsNumber)
                 {
-                    var n = new NumericUpDown { Minimum = s.Min, Maximum = s.Max, Width = 120, Location = new Point(210, y) };
+                    var n = new NumericUpDown { Minimum = s.Min, Maximum = s.Max, Width = Px(120), Location = new Point(Px(210), y) };
                     n.Value = decimal.TryParse(shown, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? Math.Max(s.Min, Math.Min(s.Max, v)) : decimal.Parse(s.Default, CultureInfo.InvariantCulture);
                     input = n;
                 }
                 else
                 {
-                    var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, Location = new Point(210, y) };
+                    var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Px(320), Location = new Point(Px(210), y) };
                     foreach (var l in s.Labels) c.Items.Add(l);
                     int i = Array.IndexOf(s.Values, shown);
                     if (i < 0) { c.Items.Add("文件里是 " + shown); i = c.Items.Count - 1; }
@@ -294,15 +296,15 @@ namespace CalradiaLink
                 body.Controls.Add(input);
                 string note = s.Note ?? "";
                 if (cur == null) note = (note.Length > 0 ? note + "。" : "") + "文件里没写，用的是 Coop 默认";
-                int h = 30;
+                int h = Px(30);
                 if (note.Length > 0)
                 {
-                    var nl = new Label { Text = note, ForeColor = Theme.TextMuted, Font = Theme.Small, AutoSize = false, Location = new Point(544, y + 4), UseMnemonic = false };
-                    nl.Size = new Size(310, TextRenderer.MeasureText(note, nl.Font, new Size(310, 0), TextFormatFlags.WordBreak).Height + 2);
+                    var nl = new Label { Text = note, ForeColor = Theme.TextMuted, Font = Theme.Small, AutoSize = false, Location = new Point(Px(544), y + Px(4)), UseMnemonic = false };
+                    nl.Size = new Size(Px(310), TextRenderer.MeasureText(note, nl.Font, ScaledSize(310, 0), TextFormatFlags.WordBreak).Height + Px(2));
                     body.Controls.Add(nl);
-                    h = Math.Max(h, nl.Height + 8);
+                    h = Math.Max(h, nl.Height + Px(8));
                 }
-                y += h + 4;
+                y += h + Px(4);
             }
             return y;
         }

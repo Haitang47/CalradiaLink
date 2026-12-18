@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Windows.Forms;
+using static CalradiaLink.UiMetrics;
 
 namespace CalradiaLink
 {
@@ -226,19 +227,20 @@ namespace CalradiaLink
             this.settings = settings;
             this.serverRunning = serverRunning;
             Text = "Coop 存档备份";
+            AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Body;
             BackColor = Theme.Page;
-            Size = new Size(820, 560);
-            MinimumSize = new Size(640, 400);
+            Size = FitWindow(820, 560);
+            MinimumSize = FitWindow(640, 400);
             StartPosition = FormStartPosition.CenterParent;
             Icon = Theme.AppIcon;
 
-            var top = new Panel { Dock = DockStyle.Top, Height = 92, Padding = new Padding(16, 12, 16, 4) };
-            var chk = new CheckBox { Text = "自动备份（开 Coop 服务器时自动备份，每个存档留最近 10 份）", AutoSize = true, Checked = settings.AutoBackupSaves, Location = new Point(16, 12) };
+            var top = new Panel { Dock = DockStyle.Top, Height = Px(92), Padding = Gap(16, 12, 16, 4) };
+            var chk = new CheckBox { Text = "自动备份（开 Coop 服务器时自动备份，每个存档留最近 10 份）", AutoSize = true, Checked = settings.AutoBackupSaves, Location = ScaledPoint(16, 12) };
             chk.CheckedChanged += (s, e) => { settings.AutoBackupSaves = chk.Checked; settings.Save(); };
             hint = new Label
             {
-                AutoSize = false, Location = new Point(16, 38), Size = new Size(760, 48), ForeColor = Theme.TextMuted, UseMnemonic = false,
+                AutoSize = false, Location = ScaledPoint(16, 38), Size = ScaledSize(760, 48), ForeColor = Theme.TextMuted, UseMnemonic = false,
                 Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top,
                 Text = "开服时备份一份（玩之前的样子），玩的时候每次存档（包括 Coop 的自动存档 saveauto）备份一份，关服后再查一遍。\r\n"
                      + "恢复会存成一个新名字（比如 save004_r1214_2130），不覆盖任何存档；之后在「Host Co-op Sandbox」里选它开服。",
@@ -249,10 +251,10 @@ namespace CalradiaLink
             lv = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, Dock = DockStyle.Fill };
             foreach (var (t, w) in new[] { ("存档", 150), ("备份时间", 130), ("什么时候备份的", 190), ("大小", 80), ("角色归属", 120) }) lv.Columns.Add(t, w);
             Theme.StyleList(lv);
-            var listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 4, 16, 4) };
+            var listWrap = new Panel { Dock = DockStyle.Fill, Padding = Gap(16, 4, 16, 4) };
             listWrap.Controls.Add(lv);
 
-            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(16, 10, 16, 8), BackColor = Theme.Surface };
+            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Gap(16, 10, 16, 8), BackColor = Theme.Surface };
             bottom.Controls.Add(Btn("恢复成新存档", RestoreSelected, ButtonKind.Primary));
             bottom.Controls.Add(Btn("打包发给朋友…", ExportSelected));
             bottom.Controls.Add(Btn("现在备份一次", BackupNow));

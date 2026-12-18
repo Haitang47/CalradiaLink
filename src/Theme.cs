@@ -7,12 +7,14 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using static CalradiaLink.UiMetrics;
 
 namespace CalradiaLink
 {
     /// <summary>白色主题：颜色、字体和几个自己画的控件（圆角按钮、卡片、导航栏、提示条）。</summary>
     public static class Theme
     {
+        static Theme() { }
         public static readonly Color Rail = Color.FromArgb(249, 249, 249);
         public static readonly Color Page = Color.FromArgb(255, 255, 255);
         public static readonly Color Surface = Color.White;
@@ -32,15 +34,15 @@ namespace CalradiaLink
         public static readonly Color Disabled = Color.FromArgb(151, 151, 151);
 
         public const string FontName = "Microsoft YaHei UI";
-        public static readonly Font Body = new Font(FontName, 9.75F);
-        public static readonly Font Bold = new Font(FontName, 9.75F, FontStyle.Bold);
-        public static readonly Font Small = new Font(FontName, 8.25F);
-        public static readonly Font CardTitle = new Font(FontName, 10.5F, FontStyle.Bold);
-        public static readonly Font Big = new Font(FontName, 11F, FontStyle.Bold);
-        public static readonly Font Title = new Font(FontName, 16F, FontStyle.Bold);
-        public static readonly Font Nav = new Font(FontName, 10F);
-        public static readonly Font NavActive = new Font(FontName, 10.5F, FontStyle.Bold);
-        public static readonly Font Mono = new Font("Consolas", 9F);
+        public static readonly Font Body = UiType(FontName, 9.75F);
+        public static readonly Font Bold = UiType(FontName, 9.75F, FontStyle.Bold);
+        public static readonly Font Small = UiType(FontName, 8.25F);
+        public static readonly Font CardTitle = UiType(FontName, 10.5F, FontStyle.Bold);
+        public static readonly Font Big = UiType(FontName, 11F, FontStyle.Bold);
+        public static readonly Font Title = UiType(FontName, 16F, FontStyle.Bold);
+        public static readonly Font Nav = UiType(FontName, 10F);
+        public static readonly Font NavActive = UiType(FontName, 10.5F, FontStyle.Bold);
+        public static readonly Font Mono = UiType("Consolas", 9F);
 
         public static GraphicsPath RoundRect(RectangleF r, float radius)
         {
@@ -61,32 +63,34 @@ namespace CalradiaLink
         public static void Muted(Label l) => l.ForeColor = TextMuted;
 
         // ---------------- 列表 ----------------
-        public static void StyleList(ListView lv, int rowHeight = 32)
+        public static void StyleList(ListView lv, int rowHeight = 32, bool fillLast = true)
         {
+            foreach (ColumnHeader column in lv.Columns)
+                column.Width = Math.Max(Px(column.Width), TextRenderer.MeasureText(column.Text, Bold).Width + Px(12));
             lv.BorderStyle = BorderStyle.None;
             lv.BackColor = Surface;
             lv.ForeColor = Text;
             lv.GridLines = false;
             lv.OwnerDraw = true;
             // 用一个空图片列表把行撑高
-            lv.SmallImageList = new ImageList { ImageSize = new Size(1, rowHeight) };
+            lv.SmallImageList = new ImageList { ImageSize = new Size(1, Math.Max(Px(rowHeight), Body.Height + Px(6))) };
             lv.DrawColumnHeader += (s, e) =>
             {
                 using (var bg = new SolidBrush(Rail)) e.Graphics.FillRectangle(bg, e.Bounds);
                 using (var pen = new Pen(Border)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-                var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
+                var r = new Rectangle(e.Bounds.X + Px(6), e.Bounds.Y, e.Bounds.Width - Px(8), e.Bounds.Height);
                 TextRenderer.DrawText(e.Graphics, e.Header.Text, Bold, r, TextMuted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             };
             lv.DrawItem += (s, e) => e.DrawDefault = true;
             lv.DrawSubItem += (s, e) => e.DrawDefault = true;
             DoubleBuffer(lv);
+            if (!fillLast) return;
             // 最后一列占满剩下的宽度（不然右边会露出系统画的表头）
-            int lastMin = -1;
+            int lastMin = lv.Columns.Count == 0 ? 0 : lv.Columns[lv.Columns.Count-1].Width;
             void Fill()
             {
                 if (lv.Columns.Count == 0) return;
                 var last = lv.Columns[lv.Columns.Count - 1];
-                if (lastMin < 0) lastMin = last.Width;
                 int others = 0;
                 for (int i = 0; i < lv.Columns.Count - 1; i++) others += lv.Columns[i].Width;
                 int w = Math.Max(lastMin, lv.ClientSize.Width - others - 1);
@@ -219,7 +223,7 @@ namespace CalradiaLink
         public override Size GetPreferredSize(Size proposed)
         {
             var size = base.GetPreferredSize(proposed);
-            if (Glyph != null) size.Width += 25;
+            if (Glyph != null) size.Width += Px(25);
             return size;
         }
 
@@ -231,9 +235,9 @@ namespace CalradiaLink
             FlatAppearance.BorderSize = 0;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = new Padding(10, 4, 10, 4);
-            Margin = new Padding(0, 3, 8, 3);
-            MinimumSize = new Size(0, 32);
+            Padding = Gap(10, 4, 10, 4);
+            Margin = Gap(0, 3, 8, 3);
+            MinimumSize = ScaledSize(0, 32);
             Cursor = Cursors.Hand;
             if (kind == ButtonKind.Primary) Font = Theme.Bold;
         }
@@ -259,8 +263,19 @@ namespace CalradiaLink
                     using (var path = Theme.RoundRect(new RectangleF(1, 1, Width - 2, Height - 2), Height * .26f))
                     using (var br = new SolidBrush(current || down ? Color.FromArgb(232,232,232) : Color.FromArgb(239,239,239)))
                         g.FillPath(br, path);
-                float d = g.DpiX / 96f;
-                using (var icon = new Font("Segoe MDL2 Assets", 12f))
+                if (Width < Px(130))
+                {
+                    var face = current ? Theme.NavActive : Font;
+                    if (TextRenderer.MeasureText(Text, face).Width > Width - Px(4)) face = Theme.Small;
+                    TextRenderer.DrawText(g, Text, face, ClientRectangle, ink, TextFormatFlags.HorizontalCenter |
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                    if (!string.IsNullOrEmpty(Badge?.Invoke()))
+                        using (var dot = new SolidBrush(Theme.Success))
+                            g.FillEllipse(dot, Width-Px(10), Px(5), Px(5), Px(5));
+                    return;
+                }
+                float d = Dpi / 96f;
+                using (var icon = UiType("Segoe MDL2 Assets", 12f))
                     TextRenderer.DrawText(g, Glyph, icon, new Rectangle(0,0,(int)(44*d),Height), ink,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                 var extra = Badge?.Invoke();
@@ -314,9 +329,9 @@ namespace CalradiaLink
             FlatAppearance.BorderSize = 0;
             AutoSize = true;
             TextAlign = ContentAlignment.MiddleCenter;
-            Padding = new Padding(14, 4, 14, 4);
-            Margin = new Padding(0, 3, 6, 3);
-            MinimumSize = new Size(0, 32);
+            Padding = Gap(14, 4, 14, 4);
+            Margin = Gap(0, 3, 6, 3);
+            MinimumSize = ScaledSize(0, 32);
             Cursor = Cursors.Hand;
             Font = Theme.Bold;
         }
@@ -365,9 +380,9 @@ namespace CalradiaLink
             Title = title;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
             BackColor = Theme.Surface;
-            Margin = new Padding(0, 0, 0, 12);
+            Margin = Gap(0, 0, 0, 12);
             int top = string.IsNullOrEmpty(title) ? 15 : 45;
-            Padding = new Padding(18, top, 18, 15);
+            Padding = Gap(18, top, 18, 15);
             if (content != null)
             {
                 content.Dock = DockStyle.Fill;
@@ -392,7 +407,7 @@ namespace CalradiaLink
             g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.RoundRect(r, Radius))
+            using (var path = Theme.RoundRect(r, Px(Radius)))
             {
                 using (var br = new SolidBrush(Theme.Surface)) g.FillPath(br, path);
                 using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, path);
@@ -418,16 +433,35 @@ namespace CalradiaLink
         public Func<int, string> Badge;
         public static readonly string[] Titles = { "联机房间", "整合包", "启动游戏", "运行日志" };
 
+        readonly PictureBox logo;
+        readonly Label title, version, label;
+        public void Compact(bool compact)
+        {
+            int w = Px(compact ? 106 : 204);
+            if (Width == w) return;
+            SuspendLayout();
+            Width = w;
+            title.Visible = version.Visible = !compact;
+            logo.Left = compact ? (w - logo.Width) / 2 : Px(17);
+            label.Left = compact ? (w - label.PreferredWidth) / 2 : Px(24);
+            foreach (UiButton item in Controls.OfType<UiButton>())
+            {
+                int side = Px(compact ? 6 : 12);
+                item.SetBounds(side, item.Top, w-2*side, item.Height);
+            }
+            ResumeLayout();
+        }
+
         public NavBar(TabControl pages, Button download, Button folder, Button update)
         {
             Dock = DockStyle.Left;
-            Width = 196;
+            Width = Px(204);
             BackColor = Theme.Rail;
-            Padding = new Padding(12, 0, 12, 14);
+            Padding = Gap(12, 0, 12, 14);
             DoubleBuffered = true;
-            var logo = new PictureBox { Image = Theme.DrawLogo(36), Location = new Point(17,23), Size = new Size(36,36), SizeMode = PictureBoxSizeMode.Zoom };
-            var title = new Label { AutoSize = true, Location = new Point(57,21), Text = "卡拉迪亚", Font = Theme.Big };
-            var version = new Label { AutoSize = true, Location = new Point(58,43), Text = "联机助手  v" + AppInfo.Version, Font = Theme.Small, ForeColor = Theme.TextMuted };
+            logo = new PictureBox { Image = Theme.DrawLogo(Px(36)), Location = ScaledPoint(17, 23), Size = ScaledSize(36, 36), SizeMode = PictureBoxSizeMode.Zoom };
+            title = new Label { AutoSize = true, Location = ScaledPoint(57, 21), Text = "卡拉迪亚", Font = Theme.Big };
+            version = new Label { AutoSize = true, Location = ScaledPoint(58, 43), Text = "联机助手  v" + AppInfo.Version, Font = Theme.Small, ForeColor = Theme.TextMuted };
             Controls.AddRange(new Control[] { logo, title, version });
             string[] icons = { "\uE716", "\uE7B8", "\uE768", "\uE9F9" };
             void Row(Button b, string icon, int y)
@@ -436,8 +470,8 @@ namespace CalradiaLink
                 item.AutoSize = false;
                 item.Glyph = icon;
                 item.Font = Theme.Nav;
-                item.SetBounds(12, y, Width-24, 41);
-                item.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+                item.SetBounds(Px(12), Px(y), Width-Px(24), Px(41));
+                item.Anchor = AnchorStyles.Left | AnchorStyles.Top;
                 Controls.Add(item);
             }
             for (int index = 0; index < pages.TabCount; index++)
@@ -448,7 +482,7 @@ namespace CalradiaLink
                 Row(item, icons[i], 94 + i * 46);
                 pages.SelectedIndexChanged += (sender,e) => item.Invalidate();
             }
-            var label = new Label { ForeColor = Theme.TextMuted, Text = "工具", AutoSize = true, Location = new Point(24,308), Font = Theme.Small };
+            label = new Label { ForeColor = Theme.TextMuted, Text = "工具", AutoSize = true, Location = ScaledPoint(24, 308), Font = Theme.Small };
             Controls.Add(label);
             Row(download, "\uE896", 336);
             Row(folder, "\uE8B7", 382);
@@ -462,8 +496,8 @@ namespace CalradiaLink
             using (var p = new Pen(Theme.Border))
             {
                 e.Graphics.DrawLine(p, Width-1,0,Width-1,Height);
-                int y = (int)(288 * e.Graphics.DpiY / 96f);
-                e.Graphics.DrawLine(p,Padding.Left+8,y,Width-Padding.Right-8,y);
+                int y = Px(288);
+                e.Graphics.DrawLine(p,Padding.Left+Px(8),y,Width-Padding.Right-Px(8),y);
             }
         }
     }
@@ -477,7 +511,7 @@ namespace CalradiaLink
             box = input;
             Margin = box.Margin;
             Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            Height = 36;
+            Height = Px(36);
             DoubleBuffered = true;
             ResizeRedraw = true;
             BackColor = Theme.Surface;
@@ -492,13 +526,13 @@ namespace CalradiaLink
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (box != null) box.SetBounds(8, (Height - box.PreferredHeight)/2, Math.Max(1, Width-16), box.PreferredHeight);
+            if (box != null) box.SetBounds(Px(8), (Height - box.PreferredHeight)/2, Math.Max(1, Width-Px(16)), box.PreferredHeight);
         }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = Theme.RoundRect(new RectangleF(.5f,.5f,Width-1.5f,Height-1.5f),10))
+            using (var path = Theme.RoundRect(new RectangleF(.5f,.5f,Width-1.5f,Height-1.5f),Px(10)))
             using (var pen = new Pen(box.Focused ? Theme.Accent : Theme.BorderStrong, box.Focused ? 1.6f : 1f))
                 g.DrawPath(pen, path);
         }
@@ -520,8 +554,8 @@ namespace CalradiaLink
             box.BorderStyle = BorderStyle.None;
             box.Dock = DockStyle.Fill;
             box.BackColor = Theme.Surface;
-            Padding = new Padding(9, 7, 9, 5);
-            Height = 36;
+            Padding = Gap(9, 7, 9, 5);
+            Height = Px(36);
             Controls.Add(box);
             box.GotFocus += (s, e) => { focused = true; Invalidate(); };
             box.LostFocus += (s, e) => { focused = false; Invalidate(); };
@@ -535,7 +569,7 @@ namespace CalradiaLink
         protected override void OnLayout(LayoutEventArgs e)
         {
             int top = Math.Max(2, (Height - Box.PreferredHeight) / 2);
-            if (Padding.Top != top) Padding = new Padding(9, top, 9, 0);
+            if (Padding.Top != top) Padding = new Padding(Px(9), top, Px(9), 0);
             base.OnLayout(e);
         }
 
@@ -545,7 +579,7 @@ namespace CalradiaLink
             g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = Theme.RoundRect(r, 10))
+            using (var path = Theme.RoundRect(r, Px(10)))
             {
                 using (var br = new SolidBrush(BackColor)) g.FillPath(br, path);
                 using (var pen = new Pen(focused ? Theme.Accent : Theme.BorderStrong, focused ? 1.6f : 1f)) g.DrawPath(pen, path);
@@ -558,9 +592,9 @@ namespace CalradiaLink
     /// <summary>窗口顶部的提示条：一句话 + 几个按钮 + 关闭。</summary>
     public class Banner : Panel
     {
-        readonly Label text = new Label { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
-        readonly FlowLayoutPanel actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Right, WrapContents = false, Padding = new Padding(0) };
-        readonly Label close = new Label { Text = "✕", AutoSize = false, Width = 30, Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand };
+        readonly Label text = new Label { AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
+        readonly FlowLayoutPanel actions = new FlowLayoutPanel { AutoSize = false, WrapContents = false, Padding = new Padding(0) };
+        readonly Label close = new Label { Text = "✕", AutoSize = false, Width = Px(30), TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand };
         BannerKind kind;
         public string Tag2 { get; private set; }   // 这条提示是什么事（同一件事不重复弹）
 
@@ -569,8 +603,7 @@ namespace CalradiaLink
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
             Dock = DockStyle.Top;
             Visible = false;
-            Padding = new Padding(16, 4, 10, 4);
-            text.Padding = new Padding(22, 0, 8, 0);
+            Margin = Padding.Empty;
             close.Click += (s, e) => HideBanner();
             Controls.Add(text);
             Controls.Add(actions);
@@ -585,23 +618,18 @@ namespace CalradiaLink
             Tag2 = tag;
             text.Text = message;
             text.Font = Theme.Body;
-            actions.Controls.Clear();
+            while (actions.Controls.Count > 0) actions.Controls[0].Dispose();
             foreach (var (label, act) in buttons)
             {
-                var b = new UiButton(actions.Controls.Count == 0 ? ButtonKind.Primary : ButtonKind.Secondary) { Text = label, MinimumSize = new Size(0, 30), Margin = new Padding(0, 0, 8, 0) };
+                var b = new UiButton(actions.Controls.Count == 0 ? ButtonKind.Primary : ButtonKind.Secondary) { Text = label, MinimumSize = ScaledSize(0, 30), Margin = Gap(0, 0, 8, 0) };
                 b.Click += (s, e) => act();
                 actions.Controls.Add(b);
             }
             Color fore = kind == BannerKind.Success ? Color.FromArgb(20, 83, 45) : kind == BannerKind.Warning ? Color.FromArgb(120, 53, 15) : Theme.Text;
             text.ForeColor = fore;
             close.ForeColor = fore;
-            using (var g = CreateGraphics())
-            {
-                int avail = Math.Max(200, (Parent?.ClientSize.Width ?? Width) - actions.GetPreferredSize(Size.Empty).Width - 90);
-                int h = TextRenderer.MeasureText(g, message, Theme.Body, new Size(avail, 0), TextFormatFlags.WordBreak).Height;
-                Height = Math.Max(54, h + 28);
-            }
             Visible = true;
+            PerformLayout();
             Invalidate();
         }
 
@@ -615,28 +643,40 @@ namespace CalradiaLink
             Color fill = kind == BannerKind.Success ? Color.FromArgb(242, 250, 246) : kind == BannerKind.Warning ? Color.FromArgb(255, 251, 235) : Theme.AccentSoft;
             Color border = kind == BannerKind.Success ? Color.FromArgb(217, 236, 225) : kind == BannerKind.Warning ? Color.FromArgb(253, 230, 138) : Theme.Border;
             Color dot = kind == BannerKind.Success ? Theme.Success : kind == BannerKind.Warning ? Color.FromArgb(217, 119, 6) : Theme.Accent;
-            var r = new RectangleF(12.5f, 6.5f, Width - 25f, Height - 9f);
-            using (var path = Theme.RoundRect(r, 8))
+            var r = new RectangleF(Px(12)+.5f, Px(4)+.5f, Width - Px(24)-1, Height - Px(8)-1);
+            using (var path = Theme.RoundRect(r, Px(8)))
             {
                 using (var br = new SolidBrush(fill)) g.FillPath(br, path);
                 using (var pen = new Pen(border)) g.DrawPath(pen, path);
             }
-            using (var br = new SolidBrush(dot)) g.FillEllipse(br, 26, Height / 2f - 3, 8, 8);
+            using (var br = new SolidBrush(dot)) g.FillEllipse(br, Px(25), text.Top + (text.Height-Px(7))/2, Px(7), Px(7));
             text.BackColor = fill;
             actions.BackColor = fill;
             close.BackColor = fill;
         }
 
+        bool measuring;
         protected override void OnLayout(LayoutEventArgs e)
         {
-            // 内容放在圆角框里面，按钮上下居中
-            int inner = Height - 14;
-            int bh = 0;
-            foreach (Control c in actions.Controls) bh = Math.Max(bh, c.Height);
-            int top = 9 + Math.Max(0, (inner - 4 - bh) / 2);
-            if (actions.Padding.Top != top - 9) actions.Padding = new Padding(0, top - 9, 0, 0);
-            if (Padding.Top != 9) Padding = new Padding(18, 9, 18, 5);
             base.OnLayout(e);
+            if (measuring || text == null || actions == null || close == null || Width < Px(100)) return;
+            measuring = true;
+            try
+            {
+                Size buttons = actions.Controls.Count == 0 ? Size.Empty : actions.GetPreferredSize(Size.Empty);
+                int left = Px(39), right = Width - Px(52);
+                bool stack = buttons.Width > 0 && right - left - buttons.Width < Px(255);
+                int textWidth = Math.Max(1, right-left-(stack ? 0 : buttons.Width));
+                int lines = TextRenderer.MeasureText(text.Text, Theme.Body, new Size(textWidth,0),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                int row = Math.Max(Math.Min(lines+Px(3), Px(84)), stack ? Px(24) : Math.Max(Px(32), buttons.Height));
+                Height = Px(24) + row + (stack ? buttons.Height+Px(6) : 0);
+                text.SetBounds(left, Px(12), textWidth, row);
+                close.SetBounds(right, Px(12), Px(30), row);
+                actions.SetBounds(stack ? left : right-buttons.Width,
+                    stack ? text.Bottom+Px(6) : Px(12)+(row-buttons.Height)/2, buttons.Width, buttons.Height);
+            }
+            finally { measuring = false; }
         }
     }
 }

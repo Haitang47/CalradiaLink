@@ -30,6 +30,8 @@ namespace CalradiaLink
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length > 3 && args[2] == "--ui-only") UiMetrics.SetTestDpi(int.Parse(args[3]));
+            Console.WriteLine($"DPI: {UiMetrics.DesktopDpi} / UI: {UiMetrics.Dpi}");
             MainForm.QuietNotifications = true;
             if (args.Length > 1 && args[0] == "--write-icon") { Theme.WriteIco(args[1]); Console.WriteLine("图标：" + args[1]); return 0; }
             startPrint = RealLauncherFingerprint();
@@ -611,6 +613,88 @@ namespace CalradiaLink
             return 0;
         }
 
+        static void LayoutTests(MainForm f, TabControl tabs, string root, bool host)
+        {
+            Check(Math.Abs(Theme.Body.Size - 13f * UiMetrics.Dpi / 96) < .1f, "字体与界面使用相同缩放");
+            var start = f.Size;
+            var oldTab = tabs.SelectedIndex;
+            tabs.SelectedIndex = 0;
+            var mode = FindCtl<ComboBox>(tabs.SelectedTab, c => c.Items.Count == 3);
+            var nav = FindCtl<NavBar>(f, n => true);
+            var status = FindCtl<Label>(tabs.SelectedTab, l => l.Text == "未连接");
+            if (host)
+            {
+                mode.SelectedIndex = 1;
+                status.Text = "房间已开 · Steam P2P · 我的 Steam ID 00000000000000000";
+            }
+            void Sample(string name)
+            {
+                Application.DoEvents();
+                using (var full = new Bitmap(f.Width, f.Height))
+                {
+                    f.DrawToBitmap(full, f.ClientRectangle);
+                    using (var preview = new Bitmap(full, f.Width * 96 / UiMetrics.Dpi, f.Height * 96 / UiMetrics.Dpi))
+                        preview.Save(Path.Combine(root, "layout-" + (host ? "host-" : "member-") + name + ".png"), ImageFormat.Png);
+                }
+            }
+            foreach (int width in new[] { 604, 820, 980, 1220 })
+            {
+                f.Size = UiMetrics.ScaledSize(width, width == 1220 ? 800 : 521);
+                Application.DoEvents();
+                var room = FindCtl<PageViewport>(tabs.SelectedTab, c => true);
+                var members = FindCtl<ListView>(room, c => true);
+                var notice = FindCtl<Banner>(f, c => true);
+                var actions = FindCtl<FlowLayoutPanel>(notice, c => true);
+                Console.WriteLine($" layout {width}: {f.Size} view={room.ClientSize} content={room.Controls[0].Size} scroll={room.VerticalScroll.Visible} table={members.ClientSize} banner={notice.Size} actions={actions.Bounds}");
+                Check(nav.Controls.OfType<Button>().All(b => b.Right <= nav.Width && b.Bottom <= nav.Height &&
+                    TextRenderer.MeasureText(b.Text, Theme.Small).Width < b.Width), "侧栏宽度和高度可容纳文字 " + width);
+                Check(!notice.Visible || actions.Controls.Cast<Control>().All(c => c.Bottom <= actions.Height && c.Right <= actions.Width && actions.Bottom <= notice.Height), "提示条按钮完整 " + width);
+                if (!host)
+                    Check(members.ClientSize.Height == members.Height &&
+                        members.Columns.Cast<ColumnHeader>().Sum(c => c.Width) <= members.ClientSize.Width &&
+                        members.Columns.Cast<ColumnHeader>().All(c => c.Width >= TextRenderer.MeasureText(c.Text,Theme.Bold).Width + UiMetrics.Px(8)),
+                        "房间成员六列表头完整 " + width);
+                Check(!room.HorizontalScroll.Visible && mode.Width > UiMetrics.Px(173) && mode.Height >= mode.Font.Height, "联机表单与下拉框尺寸 " + width);
+                if (width == 604)
+                {
+                    Check(room.VerticalScroll.Visible, "小窗口可滚动到成员列表");
+                    Sample("top");
+                    room.AutoScrollPosition = new Point(0, room.VerticalScroll.Maximum);
+                    Application.DoEvents();
+                    Sample("bottom");
+                    var tableBottom = room.PointToClient(members.Parent.PointToScreen(new Point(0, members.Parent.Height))).Y;
+                    Check(tableBottom <= room.ClientSize.Height && tableBottom > 0, "可滚动至成员列表底部");
+                    room.AutoScrollPosition = Point.Empty;
+                    for (int i = 1; i <= 2; i++)
+                    {
+                        tabs.SelectedIndex = i;
+                        Application.DoEvents();
+                        var view = FindCtl<PageViewport>(tabs.SelectedTab, c => true);
+                        Check(!view.HorizontalScroll.Visible && view.VerticalScroll.Visible, "窄窗口页面布局 " + i);
+                        Sample("page" + i);
+                        view.AutoScrollPosition = new Point(0, view.VerticalScroll.Maximum);
+                        Sample("page" + i + "-bottom");
+                        view.AutoScrollPosition = Point.Empty;
+                    }
+                    tabs.SelectedIndex = 0;
+                    Application.DoEvents();
+                }
+                else Sample(width.ToString());
+                if (width == 1220)
+                    Check(!room.VerticalScroll.Visible && members.Parent.PointToScreen(Point.Empty).X >
+                        FindCtl<Card>(room,c => c.Title == "Coop 服务器").PointToScreen(Point.Empty).X + UiMetrics.Px(250),
+                        "拉宽后恢复双栏，无多余滚动条");
+            }
+            if (host)
+            {
+                mode.SelectedIndex = 0;
+                status.Text = "未连接";
+            }
+            f.Size = start;
+            tabs.SelectedIndex = oldTab;
+            Application.DoEvents();
+        }
+
         static int UiShots(string root)
         {
             Console.WriteLine("== 8. 界面截图");
@@ -719,6 +803,7 @@ namespace CalradiaLink
                             Console.WriteLine("  截图：" + png);
                         }
                     }
+                    LayoutTests(f, tabs, root, asHost);
                     if (!asHost)
                     {
                         f.OfferHostUpdate(new HostInfo { Nick = "房主小明", AppVersion = "9.9.9", AppSha256 = "abc" }, true);

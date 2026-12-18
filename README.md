@@ -6,8 +6,8 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.0/CalradiaLink-v0.8.0.zip) | Windows 版，含 EasyTier 组件 |
-| [第 5 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.0/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack) | 游戏 v1.5.7，含 Coop v0.1.9、中文补丁和其他模组，共 11 个，约 884 MiB |
+| [联机助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.1/CalradiaLink-v0.8.1.zip) | Windows 版，含 EasyTier 组件 |
+| [第 5 版完整整合包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.8.1/CalradiaLink-Mods-v5-Coop-v0.1.9.calpack) | 游戏 v1.5.7，含 Coop v0.1.9、中文补丁和其他模组，共 11 个，约 884 MiB |
 
 1. 解压助手 ZIP，运行程序。点左侧「下载完整包」，核对提示后确认导入。已有文件时，点右上角「导入整合包」选择原始 .calpack 文件即可。
 2. 安装完成后点「启动骑砍2」。进游戏后，房主选择 Host Co-op Sandbox，成员选择 Join Co-op Sandbox。房间和网络设置见下方指南。
@@ -15,6 +15,12 @@
 导入前先退出游戏及其官方启动器。游戏本体需要另行安装。直接从助手下载时，无需另外保存大文件。助手会核对 GitHub 附件的 SHA256，导入后清理临时包。自行下载的文件会保留。
 
 ![成员看到的界面：房主开好了服务器、加了新模组](docs/screenshot-member.png)
+
+## 窗口和显示缩放
+
+启动时，助手会按 Windows 的显示缩放和屏幕可用空间设置窗口大小。缩窄窗口后，侧栏保留文字，连接设置改成单列，Coop 服务器和房间成员上下排列。向下滚动即可查看成员或操作底部按钮。拉宽窗口后，页面会自动恢复双栏。
+
+已装第 5 版完整包的朋友只需更新助手。房间有人在线时，可以等这局结束再重启助手。
 
 ## 它能做什么
 

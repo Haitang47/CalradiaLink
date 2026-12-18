@@ -10,6 +10,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
+using static CalradiaLink.UiMetrics;
 
 namespace CalradiaLink
 {
@@ -380,22 +381,23 @@ namespace CalradiaLink
             this.run = run;
             this.who = who;
             Text = "联机体检";
+            AutoScaleMode = AutoScaleMode.None;
             Font = Theme.Body;
             BackColor = Theme.Page;
-            Size = new Size(760, 640);
-            MinimumSize = new Size(600, 420);
+            Size = FitWindow(760, 640);
+            MinimumSize = FitWindow(600, 420);
             StartPosition = FormStartPosition.CenterParent;
             Icon = Theme.AppIcon;
 
-            summary = new Label { Dock = DockStyle.Top, Height = 44, Font = Theme.Title, Padding = new Padding(16, 12, 16, 0), Text = "正在检查…", UseMnemonic = false };
-            list = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(16, 4, 16, 8) };
-            btnAgain = new UiButton { Text = "重新检查", Kind = ButtonKind.Primary, AutoSize = true, Margin = new Padding(0, 0, 8, 0) };
-            btnCopy = new UiButton { Text = "复制结果（发给朋友看）", AutoSize = true, Margin = new Padding(0, 0, 8, 0) };
+            summary = new Label { Dock = DockStyle.Top, Height = Px(44), Font = Theme.Title, Padding = Gap(16, 12, 16, 0), Text = "正在检查…", UseMnemonic = false };
+            list = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = Gap(16, 4, 16, 8) };
+            btnAgain = new UiButton { Text = "重新检查", Kind = ButtonKind.Primary, AutoSize = true, Margin = Gap(0, 0, 8, 0) };
+            btnCopy = new UiButton { Text = "复制结果（发给朋友看）", AutoSize = true, Margin = Gap(0, 0, 8, 0) };
             var close = new UiButton { Text = "关闭", AutoSize = true };
             btnAgain.Click += (s, e) => Start();
             btnCopy.Click += (s, e) => { try { Clipboard.SetText(Checkup.Report(items, who)); btnCopy.Text = "已复制"; } catch { } };
             close.Click += (s, e) => Close();
-            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(16, 10, 16, 8), BackColor = Theme.Surface };
+            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Gap(16, 10, 16, 8), BackColor = Theme.Surface };
             bottom.Controls.AddRange(new Control[] { btnAgain, btnCopy, close });
             Controls.Add(list);
             Controls.Add(bottom);
@@ -443,10 +445,10 @@ namespace CalradiaLink
         {
             Color c = it.Level == CheckLevel.Ok ? Theme.Success : it.Level == CheckLevel.Fail ? Theme.Danger : it.Level == CheckLevel.Warn ? Theme.Warning : Theme.Accent;
             var row = new Panel { BackColor = Theme.Surface, Margin = new Padding(0), Tag = it };
-            var mark = new Label { Text = it.Mark, ForeColor = Color.White, BackColor = c, TextAlign = ContentAlignment.MiddleCenter, Font = Theme.Bold, Size = new Size(22, 22), Location = new Point(12, 12) };
-            var title = new Label { Text = it.Title, Font = Theme.Bold, AutoSize = true, Location = new Point(46, 13), UseMnemonic = false };
-            var detail = new Label { Text = it.Detail, AutoSize = true, Location = new Point(170, 13), UseMnemonic = false };
-            var fix = new Label { Text = string.IsNullOrEmpty(it.Fix) ? "" : "怎么办：" + it.Fix, AutoSize = true, ForeColor = Theme.TextMuted, Location = new Point(170, 36), UseMnemonic = false, Visible = !string.IsNullOrEmpty(it.Fix) };
+            var mark = new Label { Text = it.Mark, ForeColor = Color.White, BackColor = c, TextAlign = ContentAlignment.MiddleCenter, Font = Theme.Bold, Size = ScaledSize(22, 22), Location = ScaledPoint(12, 12) };
+            var title = new Label { Text = it.Title, Font = Theme.Bold, AutoSize = true, Location = ScaledPoint(46, 13), UseMnemonic = false };
+            var detail = new Label { Text = it.Detail, AutoSize = true, Location = ScaledPoint(170, 13), UseMnemonic = false };
+            var fix = new Label { Text = string.IsNullOrEmpty(it.Fix) ? "" : "怎么办：" + it.Fix, AutoSize = true, ForeColor = Theme.TextMuted, Location = ScaledPoint(170, 36), UseMnemonic = false, Visible = !string.IsNullOrEmpty(it.Fix) };
             row.Controls.AddRange(new Control[] { mark, title, detail, fix });
             if (it.Action != null)
             {
@@ -459,28 +461,28 @@ namespace CalradiaLink
 
         void LayoutRows()
         {
-            int w = Math.Max(300, list.ClientSize.Width - list.Padding.Horizontal);
+            int w = Math.Max(Px(300), list.ClientSize.Width - list.Padding.Horizontal);
             int y = list.Padding.Top - list.VerticalScroll.Value;
             foreach (Control row in list.Controls)
             {
                 var labels = row.Controls.OfType<Label>().ToList();
                 var btn = row.Controls.OfType<UiButton>().FirstOrDefault();
-                int right = btn != null ? btn.PreferredSize.Width + 24 : 12;
-                int textW = Math.Max(120, w - 170 - right);
+                int right = btn != null ? btn.PreferredSize.Width + Px(24) : Px(12);
+                int textW = Math.Max(Px(120), w - Px(170) - right);
                 labels[2].MaximumSize = new Size(textW, 0);
                 labels[3].MaximumSize = new Size(textW, 0);
-                int h = labels[2].PreferredHeight + 13;
+                int h = labels[2].PreferredHeight + Px(13);
                 labels[2].Height = labels[2].GetPreferredSize(new Size(textW, 0)).Height;
                 if (labels[3].Visible)
                 {
-                    labels[3].Top = 13 + labels[2].Height + 4;
+                    labels[3].Top = labels[2].Bottom + Px(4);
                     labels[3].Height = labels[3].GetPreferredSize(new Size(textW, 0)).Height;
                     h = labels[3].Bottom;
                 }
                 else h = labels[2].Bottom;
-                row.SetBounds(list.Padding.Left, y, w, Math.Max(46, h + 12));
-                if (btn != null) btn.Location = new Point(w - btn.PreferredSize.Width - 12, (row.Height - btn.PreferredSize.Height) / 2);
-                y += row.Height + 6;
+                row.SetBounds(list.Padding.Left, y, w, Math.Max(Px(46), h + Px(12)));
+                if (btn != null) btn.Location = new Point(w - btn.PreferredSize.Width - Px(12), (row.Height - btn.PreferredSize.Height) / 2);
+                y += row.Height + Px(6);
             }
         }
     }

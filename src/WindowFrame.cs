@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using static CalradiaLink.UiMetrics;
 
 namespace CalradiaLink
 {
@@ -83,15 +84,15 @@ namespace CalradiaLink
         protected Control WindowButtons(Control sidebar, params Control[] dragAreas)
         {
             rail = sidebar;
-            Padding = new Padding(5);
+            Padding = Gap(5);
             DoubleBuffered = true;
             ResizeRedraw = true;
             var controls = new FlowLayoutPanel { AutoSize = true, WrapContents = false,
-                Anchor = AnchorStyles.Right, Margin = new Padding(18, 0, 0, 0) };
+                Anchor = AnchorStyles.Right, Margin = Gap(18, 0, 0, 0) };
             Button Command(string name, string glyph, Action action, bool close = false)
             {
-                var b = new Button { Text = glyph, AccessibleName = name, FlatStyle = FlatStyle.Flat, Size = new Size(39,34),
-                    Margin = Padding.Empty, ForeColor = Theme.Text, Font = new Font("Segoe MDL2 Assets",10f) };
+                var b = new Button { Text = glyph, AccessibleName = name, FlatStyle = FlatStyle.Flat, Size = ScaledSize(39, 34),
+                    Margin = Padding.Empty, ForeColor = Theme.Text, Font = UiType("Segoe MDL2 Assets",10f) };
                 b.FlatAppearance.BorderSize = 0;
                 b.FlatAppearance.MouseOverBackColor = close ? Color.FromArgb(198, 43, 28) : Theme.Hover;
                 b.FlatAppearance.MouseDownBackColor = close ? Theme.Danger : Theme.Pressed;
