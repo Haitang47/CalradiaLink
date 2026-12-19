@@ -47,7 +47,7 @@ namespace CalradiaLink
             realCoopCfgPrint = File.Exists(realCoopCfg) ? Sha256File(realCoopCfg) : "";
             CoopConfigFile.PathOverride = Path.Combine(root, "coopdata", "mod-config.json");
             string realGame = args[1];
-            if (args.Length > 2 && args[2] == "--rejoin-only") { RejoinTests(realGame); return failures; }
+            if (args.Length > 2 && args[2] == "--rejoin-only") { RejoinTests(realGame, root); return failures; }
             Log.Line += s => Console.WriteLine("    " + s);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) => { failures++; Console.WriteLine("  [失败] 界面异常：" + e.Exception); };
@@ -651,6 +651,11 @@ namespace CalradiaLink
                 Console.WriteLine($" layout {width}: {f.Size} view={room.ClientSize} content={room.Controls[0].Size} scroll={room.VerticalScroll.Visible} table={members.ClientSize} banner={notice.Size} actions={actions.Bounds}");
                 Check(nav.Controls.OfType<Button>().All(b => b.Right <= nav.Width && b.Bottom <= nav.Height &&
                     TextRenderer.MeasureText(b.Text, Theme.Small).Width < b.Width), "侧栏宽度和高度可容纳文字 " + width);
+                if (nav.AppearancePanel != null)
+                    Check(!nav.HorizontalScroll.Visible && !nav.VerticalScroll.Visible &&
+                        nav.AppearancePanel.Bottom <= nav.ClientSize.Height && nav.AppearancePanel.Right <= nav.ClientSize.Width &&
+                        nav.Controls.OfType<Button>().All(b => b.Bottom <= nav.AppearancePanel.Top),
+                        "侧栏背景开关和透明度完整 " + width);
                 Check(!notice.Visible || actions.Controls.Cast<Control>().All(c => c.Bottom <= actions.Height && c.Right <= actions.Width && actions.Bottom <= notice.Height), "提示条按钮完整 " + width);
                 if (!host)
                     Check(members.ClientSize.Height == members.Height &&
@@ -738,6 +743,30 @@ namespace CalradiaLink
                         "整合包页有「导出整合包文件…」和「导出更新包…」");
                     f.TestGameLabel("骑马与砍杀 2   v1.5.7    ·    23 个模块");
                     var tabs = FindTabs(f);
+                    var toggle = FindCtl<CheckBox>(f, c => c.Name == "WallpaperEnabled");
+                    if (File.Exists(Path.Combine(AppPaths.DataDir,"appearance","background.jpg")))
+                    {
+                        var opacity = FindCtl<Wallpaper.TransparencySlider>(f, c => c.Name == "WallpaperTransparency");
+                        Check(toggle != null && opacity != null, "识别本机背景图片");
+                        if (asHost)
+                            Check(toggle.Checked && opacity.Value == 82 && opacity.Enabled, "首次启动默认开启，透明度 82%");
+                        else
+                        {
+                            Check(!toggle.Checked && !opacity.Enabled && opacity.Value == 91 && f.Icon == Theme.AppIcon,
+                                "重开后仍然关闭背景，保留透明度和盾牌图标");
+                            toggle.Checked = true;
+                            opacity.Value = 82;
+                        }
+                        Check(f.Icon != null && f.Icon != Theme.AppIcon, "使用照片任务栏图标");
+                        using (var icon = f.Icon.ToBitmap())
+                        {
+                            bool solid = true;
+                            for (int y = 0; y < icon.Height; y++)
+                                for (int x = 0; x < icon.Width; x++) solid &= icon.GetPixel(x,y).A == 255;
+                            Check(solid, "任务栏照片所有像素均完全不透明");
+                        }
+                    }
+                    else Check(toggle == null, "无背景图保留默认布局");
                     if (asHost)
                     {
                         Check(f.BannerText.Contains("发现新装的模组"), "房主装了新模组（整合包里没有的）：顶上提醒「加进整合包并发布」");
@@ -754,7 +783,23 @@ namespace CalradiaLink
                         Check(f.CoopCardText.Contains("你的 Coop 服务器开好了") && f.CoopCardText.Contains("save004"), "房主开了 Coop 服务器：联机页显示「开好了」和存档名");
                         f.ApplyCoopLocal(new CoopServerState { Pid=12345, Save="save004", Ready=true, Modules=new[]{"Native","Coop"} });
                         Check(f.CoopCardText.Contains("客户端已退出") && f.LaunchCaptionForTest=="重开并重连", "只剩服务器时出现重连入口");
+                        var rejoin = FindCtl<Button>(f, b=>b.Name=="RejoinLocalServer");
+                        var normal = FindCtl<Button>(tabs.TabPages[0], b=>b.Text=="启动骑砍2");
+                        Check(rejoin.Visible && rejoin.Enabled && normal.Visible && !normal.Enabled, "房主有独立重连按键");
+                        f.ApplyCoopLocal(new CoopServerState { Pid=12345, Ready=true, InProcess=true, Modules=new[]{"Native","Coop","CoopChinese"} });
+                        Check(rejoin.Enabled && f.CoopCardText.Contains("仅限直连") && !f.CoopCardText.Contains("没设密码"), "单窗服务器允许补开客户端，未知密码不当成空密码");
+                        Shot(f,Path.Combine(root,"ui-direct-host.png"));
+                        using (var prompt = MainForm.DirectJoinDialog(out var input))
+                        {
+                            prompt.StartPosition = FormStartPosition.Manual;
+                            prompt.Location = new Point(-4000,-4000);
+                            prompt.Show(f);
+                            Check(input.UseSystemPasswordChar && input.Text.Length == 0 && prompt.CancelButton != null, "本机重连密码默认空白、遮挡、可取消");
+                            Shot(prompt,Path.Combine(root,"ui-direct-prompt.png"));
+                            prompt.Close();
+                        }
                         f.ApplyCoopLocal(new CoopServerState { Pid=12345, Save="save004", Ready=true, HasClientOrLauncher=true, Modules=new[]{"Native","Coop"} });
+                        Check(!rejoin.Enabled && normal.Enabled, "已有客户端时禁止重复重开");
                         Check(!f.CoopCardText.Contains("客户端已退出") && f.LaunchCaptionForTest=="启动骑砍2", "客户端已启动时重连入口复原");
                     }
                     else
@@ -813,6 +858,40 @@ namespace CalradiaLink
                         }
                     }
                     LayoutTests(f, tabs, root, asHost);
+                    if (asHost && toggle != null)
+                    {
+                        var opacity = FindCtl<Wallpaper.TransparencySlider>(f, c => c.Name == "WallpaperTransparency");
+                        opacity.Value = 65;
+                        var icon = f.Icon;
+                        var panel = toggle.Parent;
+                        void CheckPanel(string state)
+                        {
+                            Application.DoEvents();
+                            using (var frame = new Bitmap(panel.Width, panel.Height))
+                            {
+                                using (var g = Graphics.FromImage(frame)) g.Clear(Color.Black);
+                                panel.DrawToBitmap(frame, panel.ClientRectangle);
+                                frame.Save(Path.Combine(root, "appearance-" + state + ".png"), ImageFormat.Png);
+                                Check(frame.GetPixel(toggle.Left+toggle.Width/2,toggle.Top+UiMetrics.Px(4)).ToArgb() == Theme.Rail.ToArgb() &&
+                                    frame.GetPixel(opacity.Left+opacity.Width/2,opacity.Top+UiMetrics.Px(4)).ToArgb() == Theme.Rail.ToArgb(),
+                                    "开关和滑条使用侧栏底色 " + state);
+                            }
+                        }
+                        toggle.Focus();
+                        CheckPanel("on");
+                        opacity.Focus();
+                        opacity.Value = 95;
+                        CheckPanel("max");
+                        opacity.Value = 91;
+                        toggle.Checked = false;
+                        CheckPanel("off");
+                        Check(!opacity.Enabled && f.Icon == Theme.AppIcon, "关闭照片恢复原图标");
+                        tabs.SelectedIndex = 0;
+                        Shot(f, Path.Combine(root, "ui-background-off.png"));
+                        toggle.Checked = true;
+                        Check(opacity.Enabled && opacity.Value == 91 && f.Icon == icon, "重开背景保留透明度和原彩图标");
+                        toggle.Checked = false;
+                    }
                     if (!asHost)
                     {
                         f.OfferHostUpdate(new HostInfo { Nick = "房主小明", AppVersion = "9.9.9", AppSha256 = "abc" }, true);
@@ -917,7 +996,7 @@ namespace CalradiaLink
             return 0;
         }
 
-        static void RejoinTests(string realGame)
+        static void RejoinTests(string realGame, string root)
         {
             string row = " INF Source] [MovementRate] profile=\"Battle\" controllers=2 agents=537 receiverCapHz=60 peerCapHz=10 peerCapSource=PRIVATE_VALUE fps=74.9 receiverQueueMs=18.5 ";
             var report = BattleCheck.Analyze(new[] {"[(1) 23:59:59" + row, "[(1) 00:00:00" + row, "[(1) 00:00:01" + row.Replace("controllers=2","controllers=1")});
@@ -931,6 +1010,41 @@ namespace CalradiaLink
             var g = new GameInfo { Dir = Path.GetFullPath(".") };
             var patch = new ModuleInfo { Id="CoopChinese", Version="v1.3.0" };
             var idx = new ModuleIndex(new List<ModuleInfo> { patch });
+            Directory.CreateDirectory(root);
+            const int directPid = 45556;
+            string marker = Path.Combine(root, "host-marker.log");
+            string evidence = File.Exists(marker) ? File.ReadAllText(marker) :
+                "[(45556) 20:50:41 INF Coop.Core.Server.CoopServer] Server listening on UDP port 4200";
+            string dir = Path.Combine(root, "host-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string command = "game /singleplayer " + order;
+            Check(CoopServerProbe.Detect(command, directPid, true, dir)==null, "客户端只占用端口不当作服务器");
+            File.WriteAllText(Path.Combine(dir,"Coop_client.log"), evidence);
+            Check(CoopServerProbe.Detect(command, directPid, false, dir)==null &&
+                CoopServerProbe.Detect(command, 12, true, dir)==null &&
+                CoopServerProbe.Detect("game /singleplayer _MODULES_*Native*_MODULES_", directPid, true, dir)==null,
+                "端口释放、其他进程或缺少 Coop 时不误判");
+            var direct = CoopServerProbe.Detect(command, directPid, true, dir);
+            Check(direct != null && direct.InProcess && direct.CanReopen && direct.Password==null &&
+                ClientRejoin.Mode(direct,idx)==JoinMode.Manual, "单窗开服时识别当前进程与端口，旧补丁手动连接");
+            var steam = new GameInfo { Dir=g.Dir, SteamLibrary=g.Dir };
+            string oldApp=Environment.GetEnvironmentVariable("SteamAppId"), oldGame=Environment.GetEnvironmentVariable("SteamGameId");
+            try
+            {
+                Environment.SetEnvironmentVariable("SteamAppId","480");
+                Environment.SetEnvironmentVariable("SteamGameId","480");
+                var launch=GameLauncher.Prepare(steam, "Bannerlord.exe", command);
+                var reopen=ClientRejoin.Prepare(steam,direct,JoinMode.Companion);
+                Check(new[]{launch,reopen}.All(i=>i.EnvironmentVariables["SteamAppId"]=="261550" && i.EnvironmentVariables["SteamGameId"]=="261550") &&
+                    Environment.GetEnvironmentVariable("SteamAppId")=="480" &&
+                    GameLauncher.Prepare(g,"Bannerlord.exe",command).EnvironmentVariables["SteamAppId"]==null,
+                    "启动和重连都隔离助手的 Steam 480，保留助手自身身份");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("SteamAppId",oldApp);
+                Environment.SetEnvironmentVariable("SteamGameId",oldGame);
+            }
             s.Pid = 10;
             Check(!s.CanReopen && s.Modules.Length==5 && s.Password==DummyPassword, "加载中不重开，参数解析正确");
             s.Ready = true;
@@ -939,6 +1053,8 @@ namespace CalradiaLink
             Check(!s.CanReopen, "客户端或官方启动器存在时不重复启动");
             s.HasClientOrLauncher = false;
             patch.Version = "v1.3.4";
+            Check(ClientRejoin.Mode(direct,idx)==JoinMode.Companion && ClientRejoin.Prepare(steam,direct,JoinMode.Companion).Arguments=="/singleplayer "+order,
+                "单窗口新版中文补丁走本机连接，客户端参数只含当前房间模组");
             Check(ClientRejoin.Mode(s, idx)==JoinMode.Companion && ClientRejoin.Prepare(g,s,JoinMode.Companion).Arguments=="/singleplayer "+order,
                 "带密码时只传模组顺序，无密码、存档、开服参数");
             s.Password = "";

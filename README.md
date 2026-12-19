@@ -4,20 +4,22 @@
 
 ## 下载与安装
 
-**v0.9.3 配套第 12 版整合包。** 适用于骑砍 2 v1.5.7 和 Bannerlord Co-op v0.1.9。
+**助手 v0.9.4 配套第 13 版整合包。已装第 13 版的玩家只需更新助手，不用重新导入模组。**
 
-- **房主可一键重连**。只剩本机服务器在线时，「联机房间」会显示「重开并重连」。点击后保持助手开启，客户端按服务器的模组顺序启动，并在主菜单请求直连。其他人可以继续游戏。
-- **联机体检新增战场同步**。双方分别打开体检，可查看最近多人战场的接收频率上限、单位数、本机帧率和排队时间。只读取本机日志中的采样值，缺少多人采样时不显示此项。
-- **战斗规模可一键降至 300 人**。房主在「服务器设置 → 联机规则」里选择并保存，下次开服生效。不会自动改变现有配置。遇到瞬移可先试双方同时进场，再对比小规模战斗。
-- 保留同伴上限 999、家族部队支数上限 99、玩家和士兵独立经验倍率。未恢复 Diplomacy、信使或对话自动暂停。
+- 房主在「联机房间 → Coop 服务器」能看到独立的「重开并重连」按钮。只剩本机服务器时，点一次即可补开客户端，原对局继续运行。
+- 新增单窗口开服识别。若 Coop 没启用 Steam 大厅，助手会说明当前只能直连。重连时按提示输入本局 Coop 密码，没有密码就留空。
+- 启动游戏时分开设置助手和骑砍 2 的 Steam 应用编号。点「启动游戏」先打开客户端，Coop 成功连接 Steam 后，点 Host 会再开服务器窗口。
+- 支持本地背景开关和透明度设置。可将自己的照片放在助手目录下的 data/appearance/background.jpg，重启助手后生效。安装包不含个人照片。
 
-### 更新步骤
+### 如何更新
 
-1. 房主先存档并备份，所有人退出游戏及官方启动器，房主再关闭服务器。助手可点「检查更新」，也可下载[助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.3/CalradiaLink-v0.9.3.zip)。
-2. 已装第 11 版的玩家都点「导入整合包」，选择[第 12 版小更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.3/CalradiaLink-R12-CoopChinese-v1.3.4.calpatch)，只更新 CoopChinese 至 v1.3.4。新玩家或模组校验不一致时使用「下载完整包」或[第 12 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.3/CalradiaLink-Mods-v12-Coop-v0.1.9.calpack)。模组包不用解压。
-3. 全员核对中文补丁版本后开服。以后只有房主客户端退出时，保留服务器，在「创建房间」身份下等几秒后点「重开并重连」。有密码的旧补丁只能重开客户端并手动加入。自动连接未完成时可选「加入联机沙盒 → 直接连接」，输入 `127.0.0.1:4200` 和当前 Coop 密码。
+1. 点击助手里的「检查更新」，或下载[助手 ZIP](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.4/CalradiaLink-v0.9.4.zip)。已使用 v0.9.4 的玩家可以继续使用。
+2. 只有要更新模组时，房主先备份存档，全员退出游戏和官方启动器，房主关闭服务器。第 11、12 版玩家点「导入整合包」，选择[第 13 版更新包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.4/CalradiaLink-R13-Diplomacy-CoopChinese-v1.3.5.calpatch)。新玩家点「下载完整包」，也可以手动导入[第 13 版完整包](https://github.com/Haitang47/CalradiaLink/releases/download/v0.9.4/CalradiaLink-Mods-v13-Coop-v0.1.9.calpack)。模组包不用解压。
+3. 双方核对游戏 v1.5.7、Coop v0.1.9、CoopChinese v1.3.5、Diplomacy v1.5.7。保留第 13 版的外交、信使、同伴和家族部队支数调整，以及玩家和士兵独立经验倍率。
 
-已验证双进程模拟重连、游戏接口、增量导入与重复导入。未在真实双人对局中测试断线重连。战场体检用于排查同步降频，无法单独确认命中延迟的原因。
+已实测本机 Host 自动双开、创建 Steam 大厅及房主客户端加入。单窗口重连通过模拟测试，尚未完成真实双人断线重连验证。助手房间连接成功后，还需在游戏里加入 Coop 对局。
+
+[Diplomacy v1.5.7](https://github.com/DiplomacyTeam/Bannerlord.Diplomacy/releases/tag/v1.5.7) 由 DiplomacyTeam 及贡献者开发，源自 Katarn2000x 的 DiplomacyFixes。整合包内的 Diplomacy 保持原版文件，兼容修复由 CoopChinese 单独提供，遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，限非商业用途。其他模组归各原作者所有。
 
 ![联机房间](docs/screenshot-member.png)
 

@@ -18,6 +18,8 @@ namespace CalradiaLink
         public string Visibility { get; set; }
         public string Password { get; set; }
         public bool Ready { get; set; }
+        // With no Steam lobby the original game window hosts directly. Its command line has no save or password.
+        public bool InProcess { get; set; }
         public string[] Modules { get; set; } = Array.Empty<string>();
         public bool HasClientOrLauncher { get; set; }
         public bool CanReopen => Ready && Pid > 0 && !HasClientOrLauncher && Modules.Length > 0;
@@ -36,11 +38,13 @@ namespace CalradiaLink
         }
 
         /// <summary>从命令行解析；不是 Coop 服务器就返回 null。</summary>
-        public static CoopServerState Parse(string commandLine)
+        public static CoopServerState Parse(string commandLine) => Parse(commandLine, false);
+
+        internal static CoopServerState Parse(string commandLine, bool directHostConfirmed)
         {
             if (string.IsNullOrEmpty(commandLine)) return null;
             var args = CommandLine.Split(commandLine);
-            bool server = false;
+            bool server = false, singlePlayer = false;
             string save = null, visibility = null, password = "", order = null;
             for (int i = 0; i < args.Count; i++)
             {
@@ -48,6 +52,7 @@ namespace CalradiaLink
                 switch (arg.ToLowerInvariant())
                 {
                     case "/server": server = true; break;
+                    case "/singleplayer": singlePlayer = true; break;
                     case "/coopsave": if (++i < args.Count) save = args[i]; break;
                     case "/coopvisibility": if (++i < args.Count) visibility = args[i]; break;
                     case "/coopowner": i++; break;
@@ -58,13 +63,52 @@ namespace CalradiaLink
                         break;
                 }
             }
-            return !server ? null : new CoopServerState { Save = save, Visibility = visibility, Password = password,
-                Modules = ClientRejoin.ParseModules(order) };
+            var modules = ClientRejoin.ParseModules(order);
+            if (server) return new CoopServerState { Save = save, Visibility = visibility, Password = password, Modules = modules };
+            if (!directHostConfirmed || !singlePlayer || modules.Length == 0) return null;
+            return new CoopServerState { InProcess = true, Modules = modules };
         }
     }
 
     public static class CoopServerProbe
     {
+        internal static bool HasHostMarker(string dir, int pid)
+        {
+            string prefix = "[(" + pid + ") ";
+            string marker = " INF Coop.Core.Server.CoopServer] Server listening on UDP port " + CoopSupport.DirectPort;
+            foreach (var file in new[] { "Coop_client.log", "Coop_client_" + pid + ".log" })
+            {
+                try
+                {
+                    using (var stream = new FileStream(Path.Combine(dir,file), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var reader = new StreamReader(stream))
+                    {
+                        string line;
+                        while ((line = reader.ReadLine()) != null)
+                        {
+                            if (line.StartsWith(prefix, StringComparison.Ordinal) && line.TrimEnd().EndsWith(marker, StringComparison.Ordinal))
+                                return true;
+                            if (stream.Position > 1024*1024) break;
+                        }
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return false;
+        }
+
+        internal static CoopServerState Detect(string command, int pid, bool listening, string dir)
+        {
+            var state = CoopServerState.Parse(command);
+            if (state == null && listening && !string.IsNullOrEmpty(dir) && HasHostMarker(dir, pid))
+                state = CoopServerState.Parse(command, true);
+            if (state == null) return null;
+            state.Pid = pid;
+            state.Ready = listening;
+            return state;
+        }
+
         /// <summary>找本机正在运行的 Coop 服务器（只看这个游戏目录下的 Bannerlord.exe）。没有就返回 null。</summary>
         public static CoopServerState Find(GameInfo g)
         {
@@ -83,10 +127,10 @@ namespace CalradiaLink
                         {
                             string exe = o["ExecutablePath"] as string;
                             if (expected != null && !string.Equals(exe, expected, StringComparison.OrdinalIgnoreCase)) continue;
-                            var st = CoopServerState.Parse(o["CommandLine"] as string);
+                            int pid = Convert.ToInt32(o["ProcessId"]);
+                            var st = Detect(o["CommandLine"] as string, pid,
+                                UdpPorts(pid).Contains(CoopSupport.DirectPort), g?.BinDir);
                             if (st == null) continue;
-                            st.Pid = Convert.ToInt32(o["ProcessId"]);
-                            st.Ready = UdpPorts(st.Pid).Contains(CoopSupport.DirectPort);
                             st.HasClientOrLauncher = GameLauncher.IsRunning(g, st.Pid);
                             return st;
                         }

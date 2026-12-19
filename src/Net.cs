@@ -38,6 +38,7 @@ namespace CalradiaLink
         // Coop 服务器（v0.4.0 起）
         public bool CoopOpen { get; set; }
         public bool CoopReady { get; set; }
+        public bool CoopDirectOnly { get; set; }
         public string CoopSave { get; set; }
         public string CoopVisibility { get; set; }
         public bool CoopHasPassword { get; set; }

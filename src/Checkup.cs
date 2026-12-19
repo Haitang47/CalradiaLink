@@ -169,6 +169,11 @@ namespace CalradiaLink
                 r.Add(new CheckItem(CheckLevel.Fail, "模组", "和房主不一致：" + string.Join("，", parts), "顶上点「一键同步」，或者去「整合包」页"));
             }
 
+            if (h.CoopDirectOnly)
+            {
+                r.Add(new CheckItem(CheckLevel.Warn, "房主的 Coop 服务器", "仅限直连，Steam 大厅不可用", "用可达的房主地址直接连接，或等房主重新开服。"));
+                return;
+            }
             if (!h.CoopOpen)
             {
                 r.Add(new CheckItem(CheckLevel.Info, "房主的 Coop 服务器", "还没开", "等房主在游戏里点「Host Co-op Sandbox」开服"));
@@ -208,6 +213,8 @@ namespace CalradiaLink
             var s = i.LocalServer;
             if (s == null)
                 r.Add(new CheckItem(CheckLevel.Info, "Coop 服务器", "还没开", "进游戏 → 主菜单「Host Co-op Sandbox」→ 选存档"));
+            else if (s.InProcess)
+                r.Add(new CheckItem(CheckLevel.Warn, "Coop 服务器", "原窗口正在开服，Steam 大厅不可用", "保留服务器窗口，回联机房间重开客户端。朋友需要用可达的房主地址直连。"));
             else if (!s.Ready)
                 r.Add(new CheckItem(CheckLevel.Info, "Coop 服务器", $"正在加载存档 {s.Save}", "服务器窗口加载完就好"));
             else if (i.CoopPortTested && i.CoopPortMs < 0)

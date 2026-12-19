@@ -42,7 +42,7 @@ namespace CalradiaLink
             if (server.Modules.Contains("CoopChinese", StringComparer.OrdinalIgnoreCase) &&
                 patch != null && CoopSupport.CompareVersion(patch.Version, "1.3.4") >= 0)
                 return JoinMode.Companion;
-            return string.IsNullOrEmpty(server.Password) ? JoinMode.Native : JoinMode.Manual;
+            return !server.InProcess && string.IsNullOrEmpty(server.Password) ? JoinMode.Native : JoinMode.Manual;
         }
 
         internal static ProcessStartInfo Prepare(GameInfo game, CoopServerState server, JoinMode mode)
@@ -51,15 +51,10 @@ namespace CalradiaLink
                 throw new InvalidOperationException("服务器未就绪，或客户端、启动器还在运行。");
             var args = GameLauncher.Args(server.Modules);
             if (mode == JoinMode.Native) args += " /autoconnect " + Endpoint;
-            var start = new ProcessStartInfo(Path.Combine(game.BinDir, "Bannerlord.exe"), args)
-            {
-                WorkingDirectory = game.BinDir, UseShellExecute = false
-            };
-            start.EnvironmentVariables.Remove(RequestId);
-            return start;
+            return GameLauncher.Prepare(game, Path.Combine(game.BinDir, "Bannerlord.exe"), args);
         }
 
-        internal static async Task<string> Start(GameInfo game, int expectedPid)
+        internal static async Task<string> Start(GameInfo game, int expectedPid, string directPassword = null)
         {
             var server = CoopServerProbe.Find(game);
             if (server == null || server.Pid != expectedPid || !server.CanReopen)
@@ -68,6 +63,8 @@ namespace CalradiaLink
             foreach (var id in server.Modules)
                 if (index.Find(id) == null) return "缺少服务器正在使用的模组 " + id + "，未启动。";
             var mode = Mode(server, index);
+            if (server.InProcess && mode == JoinMode.Companion && directPassword == null)
+                return "请确认这局的 Coop 密码后再重连。";
             var start = Prepare(game, server, mode);
             if (GameLauncher.IsRunning(game, expectedPid) || !CoopServerProbe.UdpPorts(expectedPid).Contains(CoopSupport.DirectPort))
                 return "服务器或客户端状态已变化，请稍后再试。";
@@ -80,8 +77,9 @@ namespace CalradiaLink
             }
             bool requested = await StartWithBridge(start, () => {
                 var current = CoopServerProbe.Find(game);
-                return current != null && current.Ready && current.Pid == expectedPid &&
-                    current.Modules.SequenceEqual(server.Modules) ? current.Password ?? "" : null;
+                if (current == null || !current.Ready || current.Pid != expectedPid ||
+                    current.InProcess != server.InProcess || !current.Modules.SequenceEqual(server.Modules)) return null;
+                return current.InProcess ? directPassword : current.Password ?? "";
             }, TimeSpan.FromMinutes(3));
             return requested ? "已请求重连本机服务器，进度请看游戏窗口。" :
                 "未确认重连。若已回到主菜单，请用「加入联机沙盒 → 直接连接」加入 " + Endpoint + "。";

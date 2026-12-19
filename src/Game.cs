@@ -529,13 +529,28 @@ namespace CalradiaLink
             return false;
         }
 
+        // The assistant's Steam P2P transport uses its own App ID. Never pass it to the game.
+        internal static ProcessStartInfo Prepare(GameInfo g, string exe, string args)
+        {
+            var start = new ProcessStartInfo(exe, args) { WorkingDirectory = g.BinDir, UseShellExecute = false };
+            start.EnvironmentVariables.Remove(ClientRejoin.RequestId);
+            foreach (string name in new[] { "SteamAppId", "SteamGameId", "SteamOverlayGameId" })
+                start.EnvironmentVariables.Remove(name);
+            if (!string.IsNullOrEmpty(g.SteamLibrary))
+            {
+                start.EnvironmentVariables["SteamAppId"] = GameLocator.AppId;
+                start.EnvironmentVariables["SteamGameId"] = GameLocator.AppId;
+            }
+            return start;
+        }
+
         public static void Launch(GameInfo g, IEnumerable<string> order)
         {
             string exe = ExePath(g);
             if (!File.Exists(exe)) throw new FileNotFoundException("找不到游戏程序：" + exe);
             string args = Args(order);
             Log.Info("启动游戏：" + Path.GetFileName(exe) + " " + args);
-            Process.Start(new ProcessStartInfo(exe, args) { WorkingDirectory = g.BinDir, UseShellExecute = false });
+            using (Process.Start(Prepare(g, exe, args))) { }
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

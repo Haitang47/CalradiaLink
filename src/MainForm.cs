@@ -72,7 +72,7 @@ namespace CalradiaLink
         ComboBox cboMode, cboHost;
         Label lblHostAddr, lblHostHint;
         Button btnCopySteamId, btnCopyCoopAddr, btnCopyCoopPwd;
-        Button btnRoomLaunch, btnGameLaunch;
+        Button btnRoomLaunch, btnGameLaunch, btnRejoin;
         bool rejoining;
         RadioButton rbHost, rbMember;
         CheckBox chkWriteLauncher, chkAutoConnect;
@@ -86,7 +86,7 @@ namespace CalradiaLink
         Card pendingCard;
         TableLayoutPanel hostStack;
         ProgressBar progress;
-        TabControl tabs;
+        PageTabs tabs;
         NavBar nav;
         Banner banner;
         NotifyIcon tray;
@@ -182,12 +182,17 @@ namespace CalradiaLink
             sheet.Controls.Add(statusBar);
             Controls.Add(sheet);
             Controls.Add(nav);
+            Wallpaper.Attach(tabs, nav, icon => {
+                Icon = icon;
+                if (tray != null) tray.Icon = icon;
+            });
+            if (tabs.Wallpaper != null) tabs.Wallpaper.Switched += FitListBackgrounds;
             void ReflowFrame()
             {
                 if (WindowState == FormWindowState.Minimized) return;
-                nav.AutoScroll = ClientSize.Height < Px(484);
+                nav.AutoScroll = ClientSize.Height < Px(tabs.Wallpaper == null ? 484 : 490);
                 bool small = ClientSize.Width < Px(1020);
-                nav.Compact(small);
+                nav.Compact(small, tabs.Wallpaper != null && ClientSize.Height < Px(600));
                 bool narrow = ClientSize.Width < Px(780);
                 header.Height = Px(narrow ? 56 : 72);
                 lblGame.Visible = !narrow;
@@ -202,6 +207,16 @@ namespace CalradiaLink
                 IsPackPath(paths[0]) ? paths[0] : null;
             DragEnter += (s, e) => e.Effect = !busy && DropPath(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
             DragDrop += (s, e) => { var file = DropPath(e); if (file != null) ReviewPack(file); };
+        }
+
+        // Keep native table rows legible without painting a white block below the data.
+        void FitListBackgrounds()
+        {
+            if (tabs.Wallpaper == null) return;
+            bool enabled = tabs.Wallpaper.Enabled;
+            lvMembers.MaximumSize = enabled ? new Size(0, Px(36) + lvMembers.Items.Count *
+                (lvMembers.SmallImageList.ImageSize.Height + Px(2))) : Size.Empty;
+            lstOrder.MaximumSize = enabled ? new Size(0, Math.Max(1, lstOrder.Items.Count) * lstOrder.ItemHeight) : Size.Empty;
         }
 
         string NavBadge(int i)
@@ -308,12 +323,14 @@ namespace CalradiaLink
             btnCopyCoopPwd = Btn("复制 Coop 密码", CopyCoopPassword);
             btnBackups = Btn("存档备份", ShowBackups);
             btnCoopSettings = Btn("服务器设置", ShowCoopSettings);
-            btnRoomLaunch = BusyBtn("启动骑砍2", () => {
-                if (CanReopen) { ReopenClient(); return; }
+            btnRoomLaunch = Btn("启动骑砍2", () => {
+                if (busy || rejoining || CanReopen) return;
                 tabs.SelectedIndex = 2;
                 Launch();
-            }, false);
-            var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, btnRoomLaunch,
+            });
+            btnRejoin = Btn("重开并重连", ReopenClient, ButtonKind.Primary);
+            btnRejoin.Name = "RejoinLocalServer";
+            var coopTools = Flow(btnCopyCoopAddr, btnCopyCoopPwd, btnRoomLaunch, btnRejoin,
                 Btn("联机体检", ShowCheckup), btnBackups, btnCoopSettings);
             Theme.CollapseWhenEmpty(lblCoopDetail);
             var coopCard = new Card("Coop 服务器", VStack((lblCoopState, 0), (lblCoopDetail, 0), (lblGameAddr, 0), (coopTools, 0)));
@@ -391,8 +408,9 @@ namespace CalradiaLink
             var room = new PageViewport(VStack((roomCard, 0), (lower, 100)), RoomHeight);
             foreach (Control c in new Control[] { lblCoopDetail, lblCoopState, lblGameAddr, lblHostHint, lblConn, btnCopyCoopAddr })
                 c.TextChanged += (s,e) => room.PerformLayout();
-            foreach (Control c in new Control[] { relayFrame, hostFrame, btnBackups, btnCoopSettings, btnCopyCoopAddr, btnCopyCoopPwd, btnCopySteamId, btnConnect, btnDisconnect, btnDetails, btnRelays, btnEtDownload })
+            foreach (Control c in new Control[] { relayFrame, hostFrame, btnBackups, btnCoopSettings, btnRejoin, btnCopyCoopAddr, btnCopyCoopPwd, btnCopySteamId, btnConnect, btnDisconnect, btnDetails, btnRelays, btnEtDownload })
                 c.VisibleChanged += (s,e) => room.PerformLayout();
+            btnRejoin.TextChanged += (s,e) => room.PerformLayout();
             page.Controls.Add(room);
             return page;
         }
@@ -533,7 +551,8 @@ namespace CalradiaLink
         {
             if (e.Index < 0) return;
             bool sel = (e.State & DrawItemState.Selected) != 0;
-            using (var bg = new SolidBrush(sel ? Theme.AccentSoft : Theme.Surface)) e.Graphics.FillRectangle(bg, e.Bounds);
+            if (sel || !Wallpaper.Draw(lstOrder, e.Graphics, e.Bounds))
+                using (var bg = new SolidBrush(sel ? Theme.AccentSoft : Theme.Surface)) e.Graphics.FillRectangle(bg, e.Bounds);
             string t = lstOrder.GetItemText(lstOrder.Items[e.Index]);
             int dot = t.IndexOf(". ", StringComparison.Ordinal);
             string num = dot > 0 && dot < 5 ? t.Substring(0, dot).Trim() : "";
@@ -641,6 +660,7 @@ namespace CalradiaLink
             busy = true;
             progress.Visible = true;
             foreach (var c in busyDisabled) c.Enabled = false;
+            RefreshLaunchButtons();
             SetStatus(what + "…");
             progress.Style = ProgressBarStyle.Marquee;
             lblProgress.Text = "";
@@ -653,6 +673,7 @@ namespace CalradiaLink
                     busy = false;
                     progress.Visible = false;
                     foreach (var c in busyDisabled) c.Enabled = true;
+                    RefreshLaunchButtons();
                     progress.Style = ProgressBarStyle.Continuous;
                     progress.Value = 0;
                     if (err != null)
@@ -972,7 +993,9 @@ namespace CalradiaLink
             {
                 App = AppInfo.Name, AppVersion = AppInfo.Version, Nick = S.Nick, GameVersion = game?.Version, GameBuild = game?.BuildId,
                 HasPack = pack != null, PackName = pack?.Name, PackRevision = pack?.Revision ?? 0, PackHash = pack?.ContentHash(),
-                CoopOpen = st != null, CoopReady = st?.Ready ?? false, CoopSave = st?.Save, CoopVisibility = st?.Visibility,
+                CoopOpen = st != null, CoopDirectOnly = st?.InProcess == true,
+                CoopReady = st?.Ready == true && !(st.InProcess && S.ConnMode == Settings.ModeSteam),
+                CoopSave = st?.Save, CoopVisibility = st?.Visibility,
                 CoopHasPassword = !string.IsNullOrEmpty(st?.Password), CoopPassword = keyed ? st?.Password : null,
                 AppSha256 = Updater.OwnSha256(),
             };
@@ -1112,6 +1135,7 @@ namespace CalradiaLink
             membersEmpty.Visible = lvMembers.Items.Count == 0;
             lvMembers.Visible = lvMembers.Items.Count != 0;
             lvMembers.EndUpdate();
+            FitListBackgrounds();
         }
 
         void ShowPeers()
@@ -1285,7 +1309,8 @@ namespace CalradiaLink
                     || old.Pid != st.Pid || old.CanReopen != st.CanReopen || old.HasClientOrLauncher != st.HasClientOrLauncher);
             if (!changed) return;
             if (st != null && st.Ready && (old == null || !old.Ready))
-                Log.Info($"你的 Coop 服务器开好了（存档 {st.Save}，UDP {CoopSupport.DirectPort}）" + (connected ? "，房间里的成员会收到提醒" : ""));
+                Log.Info(st.InProcess ? "原游戏窗口正在开服，未启用 Steam 大厅，可单独重开客户端。" :
+                    $"你的 Coop 服务器开好了（存档 {st.Save}，UDP {CoopSupport.DirectPort}）" + (connected ? "，房间里的成员会收到提醒" : ""));
             else if (st == null && old != null) Log.Info("你的 Coop 服务器关了");
             if (old == null && st != null) OnCoopServerStarted(st);
             else if (old != null && st == null) OnCoopServerStopped();
@@ -1294,7 +1319,7 @@ namespace CalradiaLink
 
         void OnHostCoopReady(HostInfo h)
         {
-            Log.Info($"房主的 Coop 服务器开好了（存档 {h.CoopSave}）");
+            Log.Info(h.CoopDirectOnly ? "房主正在直连模式开服" : $"房主的 Coop 服务器开好了（存档 {h.CoopSave}）");
             string addr = CoopDirectAddress();
             string how = Mode == Settings.ModeSteam ? "进游戏 →「Join Co-op Sandbox」→「Steam Lobbies」找房主的房间"
                 : addr != null ? $"进游戏 →「Join Co-op Sandbox」→「Direct」填 {addr}" : "进游戏 →「Join Co-op Sandbox」";
@@ -1353,7 +1378,14 @@ namespace CalradiaLink
                 {
                     state = "○  你还没开 Coop 服务器"; color = Theme.TextMuted;
                     steps = "启动游戏后选「Host Co-op Sandbox」，选择沙盒存档，设置密码并开服。"
-                        + "成员的助手会显示" + (addr != null ? "直连地址和" : "") + "密码。";
+                        + "只剩服务器窗口时，可点「重开并重连」。";
+                }
+                else if (st.InProcess)
+                {
+                    state = "●  原窗口正在开服 · 仅限直连";
+                    color = Theme.Warning;
+                    detail = "本机 " + ClientRejoin.Endpoint + " · 未启用 Steam 大厅";
+                    steps = "保留这个窗口，客户端或启动器已打开。朋友需通过可达的房主地址直连。";
                 }
                 else
                 {
@@ -1382,6 +1414,14 @@ namespace CalradiaLink
                     state = $"○  房主的助手是旧版（v{h.AppVersion}），看不到房主开没开服务器"; color = Theme.TextMuted;
                     steps = JoinSteps(mode, addr, h, null);
                 }
+                else if (h.CoopDirectOnly)
+                {
+                    state = "●  房主正在开服 · 仅限直连";
+                    color = Theme.Warning;
+                    detail = "未启用 Steam 大厅";
+                    steps = "请用「加入联机沙盒 → 直接连接」填写" + (addr ?? "可达的房主地址") +
+                        "，密码向房主确认。要用 Steam 大厅，请等房主重新开服。";
+                }
                 else if (!h.CoopOpen)
                 {
                     state = "○  房主还没开 Coop 服务器"; color = Theme.TextMuted;
@@ -1405,6 +1445,11 @@ namespace CalradiaLink
                 steps = manual
                     ? "当前中文补丁需手动加入。重开后选「加入联机沙盒 → 直接连接」，填 " + ClientRejoin.Endpoint + " 和 Coop 密码。"
                     : "按服务器的模组顺序重开客户端，进入主菜单后自动连回本局。队友无需退出。";
+                if (coopLocal.InProcess)
+                {
+                    state = rejoining ? "●  正在重开客户端" : "●  原窗口正在开服 · 仅限直连";
+                    if (!manual) steps = "点「重开并重连」确认本局密码，无密码时留空。朋友需用可达的房主地址直连。";
+                }
             }
             RefreshLaunchButtons();
             lblCoopState.Text = state;
@@ -1549,7 +1594,7 @@ namespace CalradiaLink
             {
                 if (tray == null)
                 {
-                    tray = new NotifyIcon { Icon = Theme.AppIcon, Text = AppInfo.Name, Visible = true };
+                    tray = new NotifyIcon { Icon = Icon ?? Theme.AppIcon, Text = AppInfo.Name, Visible = true };
                     tray.BalloonTipClicked += (s, e) => BringUp();
                     tray.MouseClick += (s, e) => BringUp();
                 }
@@ -2744,6 +2789,7 @@ namespace CalradiaLink
                 if (m == null) warn.Add("缺少模组 " + id);
             }
             lstOrder.EndUpdate();
+            FitListBackgrounds();
             lblLaunchInfo.Text = PlaySingle
                 ? $"单机模组：按你自己的勾选加载 {order.Count} 个模块"
                 : pack != null
@@ -2771,14 +2817,42 @@ namespace CalradiaLink
         }
 
         bool CanReopen => rbHost.Checked && coopLocal?.CanReopen == true;
-        internal string LaunchCaptionForTest => btnRoomLaunch?.Text;
+        internal string LaunchCaptionForTest => btnRejoin?.Enabled == true ? btnRejoin.Text : btnRoomLaunch?.Text;
 
         void RefreshLaunchButtons()
         {
             string caption = rejoining ? "正在重开…" : !CanReopen ? "启动骑砍2" :
                 ClientRejoin.Mode(coopLocal, idx) == JoinMode.Manual ? "重开客户端" : "重开并重连";
-            if (btnRoomLaunch != null) btnRoomLaunch.Text = caption;
+            if (btnRoomLaunch != null) btnRoomLaunch.Enabled = !busy && !rejoining && !CanReopen;
+            if (btnRejoin != null)
+            {
+                btnRejoin.Visible = rbHost.Checked;
+                btnRejoin.Enabled = !busy && !rejoining && CanReopen;
+                btnRejoin.Text = !CanReopen && !rejoining ? "重开并重连" : caption;
+            }
             if (btnGameLaunch != null) btnGameLaunch.Text = PlaySingle ? "启动骑砍2" : caption;
+        }
+
+        internal static Form DirectJoinDialog(out TextBox password)
+        {
+            var dialog = new Form { Text = "重开并重连", Font = Theme.Body, BackColor = Theme.Page,
+                AutoScaleMode = AutoScaleMode.None, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false,
+                MaximizeBox = false, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent,
+                ClientSize = ScaledSize(440, 206) };
+            var title = new Label { Text = "本局 Coop 密码", Font = Theme.CardTitle, AutoSize = true, Location = ScaledPoint(20,17) };
+            var hint = new Label { Text = "没设密码请留空。密码仅用于这次本机重连，不会保存。", ForeColor = Theme.TextMuted,
+                Location = ScaledPoint(20,49), Size = ScaledSize(400,42) };
+            password = new TextBox { UseSystemPasswordChar = true, AccessibleName = title.Text, TabIndex = 0 };
+            var input = Framed(password, 400);
+            input.Location = ScaledPoint(20,94);
+            var ok = new UiButton(ButtonKind.Primary) { Text = "重连本机", DialogResult = DialogResult.OK, TabIndex = 1 };
+            var cancel = new UiButton { Text = "取消", DialogResult = DialogResult.Cancel, TabIndex = 2 };
+            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Px(60), FlowDirection = FlowDirection.RightToLeft, Padding = Gap(0,5,14,0) };
+            row.Controls.AddRange(new Control[] { ok, cancel });
+            dialog.Controls.AddRange(new Control[] { input, title, hint, row });
+            dialog.AcceptButton = ok;
+            dialog.CancelButton = cancel;
+            return dialog;
         }
 
         async void ReopenClient()
@@ -2786,12 +2860,23 @@ namespace CalradiaLink
             if (busy || rejoining || game == null || !CanReopen) return;
             var currentGame = game;
             int expectedPid = coopLocal.Pid;
+            bool needPassword = coopLocal.InProcess && ClientRejoin.Mode(coopLocal, idx) == JoinMode.Companion;
             rejoining = true;
             ShowCoopCard();
             SetStatus("正在核对本机服务器和模组，请保留助手和服务器窗口。");
             try
             {
-                string status = await Task.Run(() => ClientRejoin.Start(currentGame, expectedPid));
+                string directPassword = null;
+                if (needPassword)
+                {
+                    using (var prompt = DirectJoinDialog(out var box))
+                    {
+                        if (prompt.ShowDialog(this) != DialogResult.OK) { SetStatus("已取消重连，服务器仍保留。"); return; }
+                        directPassword = box.Text;
+                        box.Clear();
+                    }
+                }
+                string status = await Task.Run(() => ClientRejoin.Start(currentGame, expectedPid, directPassword));
                 if (IsDisposed || Disposing) return;
                 Log.Info(status);
                 SetStatus(status);

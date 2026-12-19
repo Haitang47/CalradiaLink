@@ -170,12 +170,28 @@ namespace CalradiaLink
         }
 
         /// <summary>生成多尺寸 .ico（PNG 压缩，Vista 以后都认）。构建时用。</summary>
-        public static void WriteIco(string path)
+        public static void WriteIco(string path, Image portrait = null)
         {
             var sizes = new[] { 16, 24, 32, 48, 64, 128, 256 };
             var pngs = sizes.Select(sz =>
             {
-                using (var b = DrawLogo(sz)) using (var ms = new MemoryStream()) { b.Save(ms, ImageFormat.Png); return ms.ToArray(); }
+                using (var b = portrait == null ? DrawLogo(sz) : new Bitmap(sz, sz))
+                using (var ms = new MemoryStream())
+                {
+                    if (portrait != null)
+                    {
+                        using (var g = Graphics.FromImage(b))
+                        {
+                            g.Clear(Color.White);
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            int side = Math.Min(portrait.Width, portrait.Height);
+                            g.DrawImage(portrait, new Rectangle(0,0,sz,sz),
+                                (portrait.Width-side)/2, (portrait.Height-side)/2, side, side, GraphicsUnit.Pixel);
+                        }
+                    }
+                    b.Save(ms, ImageFormat.Png);
+                    return ms.ToArray();
+                }
             }).ToList();
             using (var fs = File.Create(path))
             using (var w = new BinaryWriter(fs))
@@ -253,7 +269,7 @@ namespace CalradiaLink
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Theme.BackOf(this));
+            if (!Wallpaper.Draw(this, g)) g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (Glyph != null)
             {
@@ -344,7 +360,7 @@ namespace CalradiaLink
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Theme.BackOf(this));
+            if (!Wallpaper.Draw(this, g)) g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Color fill, border, fore;
             if (Checked)
@@ -404,13 +420,14 @@ namespace CalradiaLink
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Theme.BackOf(this));
+            bool photo = Wallpaper.Draw(this, g);
+            if (!photo) g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var path = Theme.RoundRect(r, Px(Radius)))
             {
-                using (var br = new SolidBrush(Theme.Surface)) g.FillPath(br, path);
-                using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, path);
+                if (!photo) using (var br = new SolidBrush(Theme.Surface)) g.FillPath(br, path);
+                using (var pen = new Pen(photo ? Color.FromArgb(29, Color.Black) : Theme.Border)) g.DrawPath(pen, path);
             }
             if (!string.IsNullOrEmpty(Title))
                 TextRenderer.DrawText(g, Title, Theme.CardTitle, new Point(Padding.Left - 2, Padding.Bottom - 2), Theme.Text, TextFormatFlags.NoPrefix);
@@ -420,6 +437,7 @@ namespace CalradiaLink
     /// <summary>不显示标签头的 TabControl：切页交给上面的 NavBar。</summary>
     public class PageTabs : TabControl
     {
+        internal Wallpaper Wallpaper { get; set; }
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x1328 && !DesignMode) { m.Result = (IntPtr)1; return; } // TCM_ADJUSTRECT：内容占满，不留标签头
@@ -435,21 +453,31 @@ namespace CalradiaLink
 
         readonly PictureBox logo;
         readonly Label title, version, label;
-        public void Compact(bool compact)
+        internal Panel AppearancePanel { get; set; }
+        bool shortRail;
+        public void Compact(bool compact, bool shortHeight)
         {
             int w = Px(compact ? 106 : 204);
-            if (Width == w) return;
+            if (Width == w && shortRail == shortHeight) return;
             SuspendLayout();
+            shortRail = shortHeight;
             Width = w;
             title.Visible = version.Visible = !compact;
             logo.Left = compact ? (w - logo.Width) / 2 : Px(17);
             label.Left = compact ? (w - label.PreferredWidth) / 2 : Px(24);
+            label.Top = Px(shortRail ? 238 : 308);
+            int i = 0;
             foreach (UiButton item in Controls.OfType<UiButton>())
             {
                 int side = Px(compact ? 6 : 12);
-                item.SetBounds(side, item.Top, w-2*side, item.Height);
+                int y = shortRail ? (i < 4 ? 74+i*38 : 261+(i-4)*38)
+                                  : (i < 4 ? 94+i*46 : 336+(i-4)*46);
+                item.SetBounds(side, Px(y), w-2*side, Px(shortRail ? 35 : 41));
+                i++;
             }
+            if (AppearancePanel != null) AppearancePanel.Top = Px(shortRail ? 378 : 482);
             ResumeLayout();
+            Invalidate();
         }
 
         public NavBar(TabControl pages, Button download, Button folder, Button update)
@@ -496,7 +524,7 @@ namespace CalradiaLink
             using (var p = new Pen(Theme.Border))
             {
                 e.Graphics.DrawLine(p, Width-1,0,Width-1,Height);
-                int y = Px(288);
+                int y = Px(shortRail ? 230 : 288);
                 e.Graphics.DrawLine(p,Padding.Left+Px(8),y,Width-Padding.Right-Px(8),y);
             }
         }
@@ -576,7 +604,7 @@ namespace CalradiaLink
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Theme.BackOf(this));
+            if (!Wallpaper.Draw(this, g)) g.Clear(Theme.BackOf(this));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var path = Theme.RoundRect(r, Px(10)))
